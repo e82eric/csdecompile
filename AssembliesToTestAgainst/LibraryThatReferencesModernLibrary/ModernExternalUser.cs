@@ -39,6 +39,7 @@ public class ModernExternalUser
         ModernApi.Arity<string, int>(2);
         var number = 1;
         ModernApi.ByRef(ref number);
+        var builtInSum = number + 2;
         ModernApi.GenericParam(new List<int>());
         ModernApi.Spans("a");
         ModernApi.ParamsSpan(1, 2);

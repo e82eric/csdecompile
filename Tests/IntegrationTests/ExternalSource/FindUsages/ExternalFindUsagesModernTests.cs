@@ -69,6 +69,46 @@ public class ExternalFindUsagesModernTests
         CollectionAssert.Contains(inSource, expectedLine);
     }
 
+    // int + int is declared nowhere in source and has no counterpart Roslyn can point at
+    [Test]
+    public void BuiltInOperatorIsReportedAsNotFound()
+    {
+        var response = Execute(Endpoints.DecompileFindUsages, SourceRequest("number + 2", 7));
+
+        Assert.False(response.Success);
+        Assert.AreEqual("MEMBER_NOT_FOUND System.Int32.op_Addition", response.Message);
+    }
+
+    [TestCase("namespace ModernLibrary;", 10, "NAMESPACE_NOT_SUPPORTED ModernLibrary")]
+    [TestCase("using System;", 6, "NAMESPACE_NOT_SUPPORTED System")]
+    public void NamespaceInDecompiledCodeIsReportedAsNotSupported(string lineToFind, int offset, string expectedMessage)
+    {
+        var source = GotoDefinitionHelper.Run(
+            TestHarness.DotNetCoreIoClient,
+            new CommandPacket<DecompiledLocationRequest>
+            {
+                Command = Endpoints.DecompileGotoDefinition,
+                Arguments = SourceRequest("OuterEvent +=", 0)
+            }).Body;
+        var location = (DecompileInfo)source.Location;
+        var lines = source.SourceText.Split(new[] { "\r\n" }, StringSplitOptions.None);
+        var lineIndex = Array.FindIndex(lines, l => l.StartsWith(lineToFind));
+        Assert.GreaterOrEqual(lineIndex, 0, $"'{lineToFind}' not found in the decompiled source");
+
+        var response = Execute(Endpoints.DecompileFindUsages, new DecompiledLocationRequest
+        {
+            Type = LocationType.Decompiled,
+            Line = lineIndex + 1,
+            Column = offset + 1,
+            AssemblyFilePath = location.AssemblyFilePath,
+            ParentAssemblyFilePath = location.ParentAssemblyFilePath,
+            ContainingTypeFullName = location.ContainingTypeFullName
+        });
+
+        Assert.False(response.Success);
+        Assert.AreEqual(expectedMessage, response.Message);
+    }
+
     private static LocationsResponse FindUsages(string textToFind, int offset)
     {
         return Send(Endpoints.DecompileFindUsages, SourceRequest(textToFind, offset));
@@ -91,11 +131,16 @@ public class ExternalFindUsagesModernTests
 
     private static LocationsResponse Send(string command, DecompiledLocationRequest arguments)
     {
-        var response = TestHarness.DotNetCoreIoClient
-            .ExecuteCommand<DecompiledLocationRequest, LocationsResponse>(
-                new CommandPacket<DecompiledLocationRequest> { Command = command, Arguments = arguments });
+        var response = Execute(command, arguments);
 
         Assert.True(response.Success, response.Message);
         return response.Body;
+    }
+
+    private static ResponsePacket<LocationsResponse> Execute(string command, DecompiledLocationRequest arguments)
+    {
+        return TestHarness.DotNetCoreIoClient
+            .ExecuteCommand<DecompiledLocationRequest, LocationsResponse>(
+                new CommandPacket<DecompiledLocationRequest> { Command = command, Arguments = arguments });
     }
 }

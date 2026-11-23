@@ -54,7 +54,8 @@ public class EverywhereSymbolInfoFinder<TCommandResponseType>
         
         var roslynCommand = _commandFactory.GetForInSource(roslynSymbol);
             
-        if (roslynSymbol.Locations.First().IsInSource)
+        // A built-in operator (int + int) is declared nowhere, so it has no locations at all
+        if (roslynSymbol.Locations.Any(location => location.IsInSource))
         {
             return roslynCommand;
         }

@@ -94,7 +94,7 @@ public class EveryWhereFindImplementationsCommandFactory<TResponseType>
 
     public INavigationCommand<TResponseType> GetForNamespace(string namespaceString)
     {
-        throw new NotImplementedException();
+        return new NamespaceNotSupportedCommand<TResponseType>(namespaceString);
     }
 
     public INavigationCommand<TResponseType> GetForEnumField(IField field, string projectAssemblyFilePath)
