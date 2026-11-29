@@ -74,6 +74,15 @@ namespace CsDecompileLib.GotoDefinition
 
         public INavigationCommand<LocationsResponse> GetForMethod(IMethod method, string assemblyFilePath)
         {
+            // A usage in decompiled code refers to the static method a member of an extension block
+            // is compiled to. That method is not in the decompiled code, the member in the block is.
+            var declaredMember = ExtensionBlockMembers.GetDeclaredMember(method);
+            if (declaredMember is IProperty extensionProperty)
+            {
+                return GetForProperty(extensionProperty, assemblyFilePath);
+            }
+
+            method = (IMethod)declaredMember;
             var result = new GoToDefinitionCommand<IMethod>(method, _memberFinder, assemblyFilePath);
             return result;
         }

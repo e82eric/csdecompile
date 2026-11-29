@@ -17,5 +17,6 @@ public class ModernExtensionUser
         var compiledBlank = string.Blank();
         var compiledCountThrice = count.Thrice();
         var compiledSecond = items.Second();
+        var compiledOld = text.Old();
     }
 }

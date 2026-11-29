@@ -90,7 +90,6 @@ public class ExternalGotoDefinitionModernTests : ExternalGotoDefinitionTestBase
 
     // The same members, from their usage in the decompiled code of a compiled assembly. A property
     // shows there as a call to the static method of its accessor.
-    [Ignore("Goes to the line of the class (public static class ModernExtensions) instead of the member")]
     [TestCase("text.Thrice()", "Thrice", "public int Thrice()", "extension(string s)")]
     [TestCase("get_Twice(text)", "get_Twice", "public int Twice => s.Length * 2;", "extension(string s)")]
     [TestCase("text.Thrice(7)", "Thrice", "public int Thrice(int extra)", "extension(string s)")]
@@ -115,6 +114,35 @@ public class ExternalGotoDefinitionModernTests : ExternalGotoDefinitionTestBase
         Assert.AreEqual(expectedLine, lines[sourceResponse.Location.Line - 1].Trim());
         Assert.AreEqual(expectedBlock, EnclosingExtensionBlock(sourceResponse));
         Assert.AreEqual("ModernLibrary.ModernExtensions", sourceResponse.Location.ContainingTypeFullName);
+    }
+
+    // A member of another class and a classic extension method, from their usage in the decompiled
+    // code of a compiled assembly
+    [TestCase("InnerMethod()", 0, "ModernLibraryUser.ModernNestedUser", ".InnerMethod();", "InnerMethod", "public void InnerMethod()", "ModernLibrary.ModernOuter")]
+    [TestCase("text.Thrice()", 5, ModernSource.CompiledExtensionUser, "text.Old()", "Old", "public static int Old(this string s)", "ModernLibrary.ModernExtensions")]
+    public void MemberFromDecompiledUsage(
+        string usedMemberText,
+        int usedMemberOffset,
+        string compiledUser,
+        string decompiledLineContains,
+        string decompiledToken,
+        string expectedLine,
+        string expectedType)
+    {
+        var sourceResponse = GotoDefinitionHelper.Run(IoClient, new CommandPacket<DecompiledLocationRequest>
+        {
+            Command = Endpoints.DecompileGotoDefinition,
+            Arguments = ModernSource.DecompiledUserRequest(
+                usedMemberText,
+                usedMemberOffset,
+                compiledUser,
+                decompiledLineContains,
+                decompiledToken)
+        }).Body;
+
+        var lines = GetLines(sourceResponse.SourceText);
+        Assert.AreEqual(expectedLine, lines[sourceResponse.Location.Line - 1].Trim());
+        Assert.AreEqual(expectedType, sourceResponse.Location.ContainingTypeFullName);
     }
 
     // The header of the extension block the location is in

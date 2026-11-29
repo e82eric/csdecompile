@@ -35,19 +35,30 @@ public static class ModernSource
     // that uses every member of the extension blocks: on token, in the line that has lineContains
     public static DecompiledLocationRequest DecompiledExtensionUserRequest(string lineContains, string token)
     {
+        return DecompiledUserRequest("text.Thrice()", 5, CompiledExtensionUser, lineContains, token);
+    }
+
+    // The same for any class of ModernLibraryUser. The usages of a member the class uses are the
+    // way to its location, usedMemberText is where that member is at in ModernExternalUser.cs.
+    public static DecompiledLocationRequest DecompiledUserRequest(
+        string usedMemberText,
+        int usedMemberOffset,
+        string containingType,
+        string lineContains,
+        string token)
+    {
         var client = TestHarness.DotNetCoreIoClient;
 
-        // The usages of a member used by the class are the way to its location
         var usages = client.ExecuteCommand<DecompiledLocationRequest, LocationsResponse>(
             new CommandPacket<DecompiledLocationRequest>
             {
                 Command = Endpoints.DecompileFindUsages,
-                Arguments = Request(ExternalUser, "text.Thrice()", 5)
+                Arguments = Request(ExternalUser, usedMemberText, usedMemberOffset)
             });
         Assert.True(usages.Success, usages.Message);
         var user = usages.Body.Locations
             .OfType<DecompileInfo>()
-            .First(l => l.ContainingTypeFullName == CompiledExtensionUser);
+            .First(l => l.ContainingTypeFullName == containingType);
 
         var decompiled = client.ExecuteCommand<DecompileInfo, DecompiledSourceResponse>(
             new CommandPacket<DecompileInfo> { Command = Endpoints.DecompiledSource, Arguments = user });
