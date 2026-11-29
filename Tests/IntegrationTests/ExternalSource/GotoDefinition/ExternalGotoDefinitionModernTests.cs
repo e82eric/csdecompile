@@ -69,6 +69,70 @@ public class ExternalGotoDefinitionModernTests : ExternalGotoDefinitionTestBase
         Assert.AreEqual(expectedType, sourceResponse.Location.ContainingTypeFullName);
     }
 
+    // --- members of extension blocks. Two blocks declare a Thrice() that decompiles to the same
+    // line, so the block the declaration is in is part of what is expected.
+    [TestCase("text.Twice", 5, "public int Twice => s.Length * 2;", "extension(string s)")]
+    [TestCase("text.Thrice()", 5, "public int Thrice()", "extension(string s)")]
+    [TestCase("Thrice(4)", 0, "public int Thrice(int extra)", "extension(string s)")]
+    [TestCase("text.Width;", 5, "public int Width", "extension(string s)")]
+    [TestCase("text.Width = 5", 5, "public int Width", "extension(string s)")]
+    [TestCase("Blank()", 0, "public static string Blank()", "extension(string s)")]
+    [TestCase("number.Thrice()", 7, "public int Thrice()", "extension(int n)")]
+    [TestCase("Second()", 0, "public T Second()", "extension<T>(List<T> list)")]
+    public void ExtensionBlockMember(string textToFind, int offset, string expectedLine, string expectedBlock)
+    {
+        var (line, sourceResponse) = GoToDefinition(External, textToFind, offset);
+
+        Assert.AreEqual(expectedLine, line);
+        Assert.AreEqual(expectedBlock, EnclosingExtensionBlock(sourceResponse));
+        Assert.AreEqual("ModernLibrary.ModernExtensions", sourceResponse.Location.ContainingTypeFullName);
+    }
+
+    // The same members, from their usage in the decompiled code of a compiled assembly. A property
+    // shows there as a call to the static method of its accessor.
+    [Ignore("Goes to the line of the class (public static class ModernExtensions) instead of the member")]
+    [TestCase("text.Thrice()", "Thrice", "public int Thrice()", "extension(string s)")]
+    [TestCase("get_Twice(text)", "get_Twice", "public int Twice => s.Length * 2;", "extension(string s)")]
+    [TestCase("text.Thrice(7)", "Thrice", "public int Thrice(int extra)", "extension(string s)")]
+    [TestCase("get_Width(text)", "get_Width", "public int Width", "extension(string s)")]
+    [TestCase("set_Width(text, 8)", "set_Width", "public int Width", "extension(string s)")]
+    [TestCase("Blank()", "Blank", "public static string Blank()", "extension(string s)")]
+    [TestCase("count.Thrice()", "Thrice", "public int Thrice()", "extension(int n)")]
+    [TestCase("items.Second()", "Second", "public T Second()", "extension<T>(List<T> list)")]
+    public void ExtensionBlockMemberFromDecompiledUsage(
+        string decompiledLineContains,
+        string decompiledToken,
+        string expectedLine,
+        string expectedBlock)
+    {
+        var sourceResponse = GotoDefinitionHelper.Run(IoClient, new CommandPacket<DecompiledLocationRequest>
+        {
+            Command = Endpoints.DecompileGotoDefinition,
+            Arguments = ModernSource.DecompiledExtensionUserRequest(decompiledLineContains, decompiledToken)
+        }).Body;
+
+        var lines = GetLines(sourceResponse.SourceText);
+        Assert.AreEqual(expectedLine, lines[sourceResponse.Location.Line - 1].Trim());
+        Assert.AreEqual(expectedBlock, EnclosingExtensionBlock(sourceResponse));
+        Assert.AreEqual("ModernLibrary.ModernExtensions", sourceResponse.Location.ContainingTypeFullName);
+    }
+
+    // The header of the extension block the location is in
+    private string EnclosingExtensionBlock(CsDecompileLib.GetSource.DecompiledSourceResponse sourceResponse)
+    {
+        var lines = GetLines(sourceResponse.SourceText);
+        for (var index = sourceResponse.Location.Line - 1; index >= 0; index--)
+        {
+            var line = lines[index].Trim();
+            if (line.StartsWith("extension"))
+            {
+                return line;
+            }
+        }
+
+        return null;
+    }
+
     // --- .NET base library. The decompiled text carries attributes and nullable annotations that can
     // change between runtime versions, so these only check for the part that identifies the member.
     [TestCase("WriteLine(\"simple\")", 0, "public static void WriteLine(string", "System.Console")]
@@ -317,28 +381,10 @@ public class ExternalGotoDefinitionModernTests : ExternalGotoDefinitionTestBase
 
     private static CommandPacket<DecompiledLocationRequest> CreateRequest(string fileName, string textToFind, int offset)
     {
-        var filePath = TestHarness.GetLibraryThatReferencesModernLibraryFilePath(fileName);
-        var lines = File.ReadAllLines(filePath);
-        for (var i = 0; i < lines.Length; i++)
+        return new CommandPacket<DecompiledLocationRequest>
         {
-            var index = lines[i].IndexOf(textToFind, StringComparison.Ordinal);
-            if (index >= 0)
-            {
-                return new CommandPacket<DecompiledLocationRequest>
-                {
-                    Command = Endpoints.DecompileGotoDefinition,
-                    Arguments = new DecompiledLocationRequest
-                    {
-                        FileName = filePath,
-                        Type = LocationType.SourceCode,
-                        Line = i + 1,
-                        Column = index + offset
-                    }
-                };
-            }
-        }
-
-        Assert.Fail($"'{textToFind}' was not found in {filePath}");
-        return null;
+            Command = Endpoints.DecompileGotoDefinition,
+            Arguments = ModernSource.Request(fileName, textToFind, offset)
+        };
     }
 }

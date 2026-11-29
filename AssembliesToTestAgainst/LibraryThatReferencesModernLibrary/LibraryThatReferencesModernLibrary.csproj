@@ -12,6 +12,9 @@
       <Reference Include="ModernLibraryUser">
         <HintPath>..\ModernLibraryUser\bin\Debug\net10.0\ModernLibraryUser.dll</HintPath>
       </Reference>
+      <Reference Include="ModernDerivedMarkUser">
+        <HintPath>..\ModernDerivedMarkUser\bin\Debug\net10.0\ModernDerivedMarkUser.dll</HintPath>
+      </Reference>
     </ItemGroup>
 
 </Project>

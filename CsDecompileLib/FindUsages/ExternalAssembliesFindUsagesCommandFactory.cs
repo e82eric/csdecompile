@@ -1,4 +1,6 @@
-﻿using ICSharpCode.Decompiler.CSharp.Syntax;
+﻿using CsDecompileLib.FindImplementations;
+using CsDecompileLib.IlSpy;
+using ICSharpCode.Decompiler.CSharp.Syntax;
 using ICSharpCode.Decompiler.TypeSystem;
 using ICSharpCode.Decompiler.IL;
 
@@ -42,6 +44,12 @@ public class ExternalAssembliesFindUsagesCommandFactory : IDecompilerCommandFact
 
     public INavigationCommand<LocationsResponse> GetForMethod(IMethod method, string projectAssemblyFilePath)
     {
+        var extensionBlockCommand = GetForExtensionBlockMember(method);
+        if (extensionBlockCommand != null)
+        {
+            return extensionBlockCommand;
+        }
+
         var result = new IlSpyUsagesCommand<IMember, LocationsResponse>(
             method,
             _methodUsagesFinder);
@@ -50,9 +58,32 @@ public class ExternalAssembliesFindUsagesCommandFactory : IDecompilerCommandFact
 
     public INavigationCommand<LocationsResponse> GetForProperty(IProperty property, string projectAssemblyFilePath)
     {
+        var extensionBlockCommand = GetForExtensionBlockMember(property);
+        if (extensionBlockCommand != null)
+        {
+            return extensionBlockCommand;
+        }
+
         var result = new IlSpyUsagesCommand<IMember, LocationsResponse>(
             property,
             _propertyUsagesFinder);
+        return result;
+    }
+
+    // Compiled code never references a member of an extension block, only the static methods the
+    // member is compiled to: one for a method, one per accessor for a property. Those are searched
+    // for in place of the member, whether the member or one of its static methods was asked for.
+    private INavigationCommand<LocationsResponse> GetForExtensionBlockMember(IMember member)
+    {
+        INavigationCommand<LocationsResponse> result = null;
+        foreach (var implementation in ExtensionBlockMembers.GetImplementations(member))
+        {
+            var command = new IlSpyUsagesCommand<IMember, LocationsResponse>(implementation, _methodUsagesFinder);
+            result = result == null
+                ? command
+                : new EverywhereImplementationsCommand<LocationsResponse>(result, command);
+        }
+
         return result;
     }
     

@@ -44,6 +44,12 @@ public class EveryWhereFindImplementationsCommandFactory<TResponseType>
 
     public INavigationCommand<TResponseType> GetForMethod(IMethod method, string projectAssemblyFilePath)
     {
+        var extensionBlockCommand = GetForExtensionBlockMember(method, projectAssemblyFilePath);
+        if (extensionBlockCommand != null)
+        {
+            return extensionBlockCommand;
+        }
+
         var ilSpyCommand = _commandCommandFactory.GetForMethod(method, projectAssemblyFilePath);
         var symbol = GetRoslynMemberSymbol<IMethodSymbol>(method, methodSymbol =>
         {
@@ -64,6 +70,12 @@ public class EveryWhereFindImplementationsCommandFactory<TResponseType>
 
     public INavigationCommand<TResponseType> GetForProperty(IProperty property, string projectAssemblyFilePath)
     {
+        var extensionBlockCommand = GetForExtensionBlockMember(property, projectAssemblyFilePath);
+        if (extensionBlockCommand != null)
+        {
+            return extensionBlockCommand;
+        }
+
         var ilSpyCommand = _commandCommandFactory.GetForProperty(property, projectAssemblyFilePath);
         var propertySymbol = GetRoslynMemberSymbol<IPropertySymbol>(property);
         if (propertySymbol != null)
@@ -157,6 +169,65 @@ public class EveryWhereFindImplementationsCommandFactory<TResponseType>
         return result;
     }
     
+    // A member of an extension block, or one of the static methods it is compiled to. The Roslyn
+    // symbol with the same name is that static method, source code normally uses the member in
+    // the block instead.
+    private INavigationCommand<TResponseType> GetForExtensionBlockMember(IMember member, string projectAssemblyFilePath)
+    {
+        var implementations = ExtensionBlockMembers.GetImplementations(member);
+        if (implementations.Count == 0)
+        {
+            return null;
+        }
+
+        var result = member is IProperty property
+            ? _commandCommandFactory.GetForProperty(property, projectAssemblyFilePath)
+            : _commandCommandFactory.GetForMethod((IMethod)member, projectAssemblyFilePath);
+
+        var roslynMember = GetRoslynExtensionBlockMember(implementations[0]);
+        if (roslynMember != null)
+        {
+            var roslynCommand = _commandCommandFactory.GetForInSource(roslynMember);
+            result = new EverywhereImplementationsCommand<TResponseType>(roslynCommand, result);
+        }
+
+        return result;
+    }
+
+    private ISymbol GetRoslynExtensionBlockMember(IMethod implementation)
+    {
+        var roslynImplementation = GetRoslynMemberSymbol<IMethodSymbol>(
+            implementation,
+            methodSymbol => RoslynToIlSpyEqualityExtensions.AreSameMethod(methodSymbol, implementation));
+        if (roslynImplementation == null)
+        {
+            return null;
+        }
+
+        foreach (var block in roslynImplementation.ContainingType.GetTypeMembers())
+        {
+            if (!block.IsExtension)
+            {
+                continue;
+            }
+
+            foreach (var blockMember in block.GetMembers())
+            {
+                // In a generic block (extension<T>(List<T> list)) the implementation is given
+                // constructed with the type parameters of the block
+                if (blockMember is IMethodSymbol blockMethod &&
+                    SymbolEqualityComparer.Default.Equals(
+                        blockMethod.AssociatedExtensionImplementation?.OriginalDefinition,
+                        roslynImplementation.OriginalDefinition))
+                {
+                    return blockMethod.AssociatedSymbol ?? blockMethod;
+                }
+            }
+        }
+
+        return null;
+    }
+
     private TRoslyn GetRoslynMemberSymbol<TRoslyn>(IMember ilSpySymbol) where TRoslyn : ISymbol
     {
         var result = GetRoslynMemberSymbol<TRoslyn>(ilSpySymbol, roslyn =>

@@ -254,23 +254,7 @@ public class IlSpySymbolFinder
         }
 
         var ilSpyImplementation = FindMethod(projectAssemblyFilePath, implementation);
-        return MapToExtensionMember(ilSpyImplementation);
-    }
-
-    // Given the static implementation method of an extension block member, the member as it is
-    // declared in the block (a method, or the property an accessor belongs to). Any other method is
-    // returned unchanged.
-    public IMember MapToExtensionMember(IMethod method)
-    {
-        var extensionInfo = method?.DeclaringTypeDefinition?.ExtensionInfo;
-        var memberInfo = extensionInfo?.InfoOfImplementationMember(method);
-        if (memberInfo == null)
-        {
-            return method;
-        }
-
-        var extensionMember = memberInfo.Value.ExtensionMember;
-        return extensionMember.AccessorOwner ?? extensionMember;
+        return ExtensionBlockMembers.GetDeclaredMember(ilSpyImplementation);
     }
 
     public IField FindField(string projectAssemblyFilePath, IFieldSymbol roslynMethod)

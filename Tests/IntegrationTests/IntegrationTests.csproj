@@ -119,6 +119,8 @@
         <Compile Include="ExternalSource\FindImplementations\ExternalFindImplementationsBase.cs" />
         <Compile Include="ExternalSource\FindImplementations\ExternalFindImplementationsBaseClassTests.cs" />
         <Compile Include="ExternalSource\FindImplementations\ExternalFindImplementationsInterfaceTests.cs" />
+        <Compile Include="ExternalSource\FindImplementations\ExternalFindImplementationsModernTests.cs" />
+        <Compile Include="ExternalSource\ModernSource.cs" />
         <Compile Include="ExternalSource\FindImplementations\ExternalFindImplementationsMethodWithGenericInParameterSourceUserTests.cs" />
         <Compile Include="ExternalSource\FindUsages\ExternalFindUsagesEnumTests.cs" />
         <Compile Include="ExternalSource\FindUsages\ExternalFindUsagesEventTests.cs" />
@@ -138,6 +140,7 @@
         <Compile Include="ExternalSource\GetSymbolInfo\ExternalGetSymbolFrameworkGenericMethodUserTests.cs" />
         <Compile Include="ExternalSource\GetSymbolInfo\ExternalGetSymbolInfoGenericMethodTests.cs" />
         <Compile Include="ExternalSource\GetSymbolInfo\ExternalGetSymbolInfoTestBase.cs" />
+        <Compile Include="ExternalSource\GetSymbolInfo\ExternalGetSymbolInfoModernTests.cs" />
         <Compile Include="ExternalSource\GetSymbolInfo\ExternalGetSymbolInfoTests.cs" />
         <Compile Include="ExternalSource\GetTypeMembers\GetTypeMembersTests.cs" />
         <Compile Include="ExternalSource\GotoDefinition\ExternalGotoDefinitionAttributeTests.cs" />

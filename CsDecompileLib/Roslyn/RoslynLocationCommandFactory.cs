@@ -130,7 +130,7 @@ namespace CsDecompileLib.Roslyn
 
                     // A direct call to the static method behind an extension block member
                     // (Extensions.get_Twice(text)) goes to the member in the block
-                    result = _ilSpySymbolFinder.MapToExtensionMember(ilSpyMethod) switch
+                    result = ExtensionBlockMembers.GetDeclaredMember(ilSpyMethod) switch
                     {
                         ICSharpCode.Decompiler.TypeSystem.IProperty extensionProperty =>
                             _gotoDefinitionCommandFactory.GetForProperty(extensionProperty, projectOutputFilePath),

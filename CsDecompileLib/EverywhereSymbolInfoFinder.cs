@@ -67,6 +67,24 @@ public class EverywhereSymbolInfoFinder<TCommandResponseType>
                 ? (roslynSymbol is INamedTypeSymbol ? roslynSymbol.GetSymbolName() : roslynSymbol.ToDisplayString())
                 : $"{roslynSymbol.GetSymbolName()}.{roslynSymbol.MetadataName}");
 
+        // A member of an extension block is not found by the name of its type, which is generated
+        if (roslynSymbol.ContainingType is { IsExtension: true })
+        {
+            var extensionMember = _ilSpySymbolFinder.FindExtensionMember(assemblyFilePath, roslynSymbol);
+            var extensionCommand = extensionMember switch
+            {
+                ICSharpCode.Decompiler.TypeSystem.IProperty extensionProperty =>
+                    _commandFactory.GetForProperty(extensionProperty, projectOutputFilePath),
+                ICSharpCode.Decompiler.TypeSystem.IMethod extensionMethod =>
+                    _commandFactory.GetForMethod(extensionMethod, projectOutputFilePath),
+                _ => null
+            };
+
+            return extensionCommand == null
+                ? memberNotFound
+                : new EverywhereImplementationsCommand<TCommandResponseType>(roslynCommand, extensionCommand);
+        }
+
         INavigationCommand<TCommandResponseType> ilSpyCommand = default;
         switch (roslynSymbol.Kind)
         {
@@ -126,23 +144,6 @@ public class EverywhereSymbolInfoFinder<TCommandResponseType>
                 break;
             case SymbolKind.Method:
                 var method = (IMethodSymbol)roslynSymbol;
-                var methodParameters = new List<string>();
-
-                if (method.ReducedFrom != null)
-                {
-                    foreach (var parameter in method.ReducedFrom.Parameters)
-                    {
-                        methodParameters.Add(parameter.Type.GetMetadataName());
-                    }
-                }
-                else
-                {
-                    foreach (var parameter in method.Parameters)
-                    {
-                        methodParameters.Add(parameter.Type.GetMetadataName());
-                    }
-                }
-
                 var ilSpyMethod = _ilSpySymbolFinder.FindMethod(
                     assemblyFilePath,
                     method);

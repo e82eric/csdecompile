@@ -73,6 +73,19 @@ public static class ModernExtensions
     {
         public int Twice => s.Length * 2;
         public int Thrice() => s.Length * 3;
+        public int Thrice(int extra) => s.Length * 3 + extra;
+        public int Width { get => s.Length; set { } }
+        public static string Blank() => "";
+    }
+
+    extension(int n)
+    {
+        public int Thrice() => n * 3;
+    }
+
+    extension<T>(List<T> list)
+    {
+        public T Second() => list[1];
     }
 
     public static int Old(this string s) => 1;
@@ -134,4 +147,18 @@ public class ModernAttributed
 
     public ModernAttributed Doubled() { return this + this; }
     public int First() { return this[0]; }
+}
+
+[AttributeUsage(AttributeTargets.All)]
+public class ModernMarkAttribute : Attribute
+{
+    public ModernMarkAttribute() { }
+    public ModernMarkAttribute(Type type) { }
+    public int Num;
+    public string? Text { get; set; }
+}
+
+// In the same assembly as the attribute it derives from, like RequiredAttribute and ValidationAttribute
+public class DerivedMarkAttribute : ModernMarkAttribute
+{
 }

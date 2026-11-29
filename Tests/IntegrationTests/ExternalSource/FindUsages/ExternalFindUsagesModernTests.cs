@@ -1,5 +1,5 @@
 using System;
-using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using CsDecompileLib;
 using NUnit.Framework;
@@ -13,9 +13,9 @@ namespace IntegrationTests;
 public class ExternalFindUsagesModernTests
 {
     private const string CompiledUser = "ModernLibraryUser.ModernNestedUser";
-
-    private static readonly string FilePath =
-        TestHarness.GetLibraryThatReferencesModernLibraryFilePath("ModernExternalUser.cs");
+    private const string CompiledExtensionUser = ModernSource.CompiledExtensionUser;
+    private const string CompiledMarkedUser = "ModernLibraryUser.ModernMarkedUser";
+    private const string CompiledDerivedMarkedUser = "ModernDerivedMarkUser.ModernDerivedMarkedUser";
 
     [TestCase("ModernOuter.Inner()", 12, "ModernOuter.Inner inner = new ModernOuter.Inner();")]
     [TestCase("InnerMethod()", 0, "inner.InnerMethod();")]
@@ -27,11 +27,7 @@ public class ExternalFindUsagesModernTests
     {
         var response = FindUsages(textToFind, offset);
 
-        var inCompiledUser = response.Locations
-            .Where(l => l.Type == LocationType.Decompiled && l.ContainingTypeFullName == CompiledUser)
-            .Select(l => l.SourceText.Trim())
-            .ToList();
-        CollectionAssert.Contains(inCompiledUser, expectedLine);
+        CollectionAssert.Contains(CompiledLines(response, CompiledUser), expectedLine);
     }
 
     // Goes to the definition first, then asks for the usages of the declaration it landed on in the
@@ -49,10 +45,147 @@ public class ExternalFindUsagesModernTests
     [TestCase("generic.GenProp", 8, "var genericProp = generic.GenProp;")]
     public void FromDecompiledDeclarationIncludesSourceUsages(string textToFind, int offset, string expectedLine)
     {
+        var response = FindUsagesFromDefinition(textToFind, offset);
+
+        CollectionAssert.Contains(SourceLines(response), expectedLine);
+    }
+
+    // A member of an extension block is compiled to a static method, which is what compiled callers
+    // reference. Source callers reference the member itself. Both have to be found, from source and
+    // from the declaration in the decompiled block. The compiled user has one statement per member,
+    // so the number of usages found there shows that no other member was mixed in.
+    [TestCase("text.Thrice()", 5, "text.Thrice()", "var thrice = text.Thrice();")]
+    [TestCase("text.Twice", 5, "get_Twice(text)", "var twice = text.Twice;|var direct = ModernExtensions.get_Twice(text);")]
+    [TestCase("Thrice(4)", 0, "text.Thrice(7)", "var thriceAnd = text.Thrice(4);")]
+    [TestCase("text.Width;", 5, "get_Width(text)|set_Width(text, 8)", "var width = text.Width;|text.Width = 5;")]
+    [TestCase("Blank()", 0, "Blank()", "var blank = string.Blank();")]
+    [TestCase("number.Thrice()", 7, "count.Thrice()", "var numberThrice = number.Thrice();")]
+    [TestCase("Second()", 0, "items.Second()", "var second = new List<int>().Second();")]
+    public void ExtensionBlockMember(string textToFind, int offset, string expectedCompiledContain, string expectedSourceLines)
+    {
+        var responses = new Dictionary<string, LocationsResponse>
+        {
+            ["from source"] = FindUsages(textToFind, offset),
+            ["from the decompiled declaration"] = FindUsagesFromDefinition(textToFind, offset)
+        };
+
+        foreach (var started in responses)
+        {
+            AssertExtensionUsages(started.Key, started.Value, expectedCompiledContain, expectedSourceLines);
+        }
+    }
+
+    // Starts from the call in the decompiled code of the compiled user rather than from a declaration
+    [TestCase("text.Thrice()", "Thrice", "text.Thrice()", "var thrice = text.Thrice();")]
+    [TestCase("get_Twice(text)", "get_Twice", "get_Twice(text)", "var twice = text.Twice;|var direct = ModernExtensions.get_Twice(text);")]
+    [TestCase("text.Thrice(7)", "Thrice", "text.Thrice(7)", "var thriceAnd = text.Thrice(4);")]
+    [TestCase("get_Width(text)", "get_Width", "get_Width(text)|set_Width(text, 8)", "var width = text.Width;|text.Width = 5;")]
+    [TestCase("set_Width(text, 8)", "set_Width", "get_Width(text)|set_Width(text, 8)", "var width = text.Width;|text.Width = 5;")]
+    [TestCase("Blank()", "Blank", "Blank()", "var blank = string.Blank();")]
+    [TestCase("count.Thrice()", "Thrice", "count.Thrice()", "var numberThrice = number.Thrice();")]
+    [TestCase("items.Second()", "Second", "items.Second()", "var second = new List<int>().Second();")]
+    public void ExtensionBlockMemberFromDecompiledUsage(
+        string decompiledLineContains,
+        string decompiledToken,
+        string expectedCompiledContain,
+        string expectedSourceLines)
+    {
+        var response = Send(
+            Endpoints.DecompileFindUsages,
+            ModernSource.DecompiledExtensionUserRequest(decompiledLineContains, decompiledToken));
+
+        AssertExtensionUsages("from a decompiled usage", response, expectedCompiledContain, expectedSourceLines);
+    }
+
+    private static void AssertExtensionUsages(
+        string startedFrom,
+        LocationsResponse response,
+        string expectedCompiledContain,
+        string expectedSourceLines)
+    {
+        var compiledLines = CompiledLines(response, CompiledExtensionUser);
+        AssertLinesContain(startedFrom, expectedCompiledContain, compiledLines);
+
+        var sourceLines = SourceLines(response);
+        foreach (var expectedSourceLine in expectedSourceLines.Split('|'))
+        {
+            CollectionAssert.Contains(sourceLines, expectedSourceLine, startedFrom);
+        }
+    }
+
+    // An attribute uses a constructor and, for named arguments, fields and properties. It can sit on
+    // a type, a member, an accessor, a parameter, a type parameter or a return value.
+    [TestCase("[ModernMark(typeof", 1, "[ModernMark(typeof(ModernPerson), Text = \"onType\")]")]
+    [TestCase("[ModernMark(Num = 3", 1, "[ModernMark]|[ModernMark(Num = 1)]|[ModernMark(Text = \"onMethod\")]|[ModernMark] int markedParameter|ModernMark(Num = 2)|ModernMark(Num = 4)|ModernMark(Num = 5)|ModernMark(Num = 6)")]
+    [TestCase("Text = \"inSource\"", 0, "Text = \"onType\"|Text = \"onMethod\"")]
+    [TestCase("Num = 3", 0, "Num = 1|Num = 2|Num = 4|Num = 5|Num = 6")]
+    public void AttributeUsedByAnotherCompiledAssembly(string textToFind, int offset, string expectedLinesContain)
+    {
+        var responses = new Dictionary<string, LocationsResponse>
+        {
+            ["from source"] = FindUsages(textToFind, offset),
+            ["from the decompiled declaration"] = FindUsagesFromDefinition(textToFind, offset)
+        };
+
+        foreach (var started in responses)
+        {
+            AssertLinesContain(started.Key, expectedLinesContain, CompiledLines(started.Value, CompiledMarkedUser));
+        }
+    }
+
+    // [DerivedMark(Num = 40)] sets a field of the base class of DerivedMarkAttribute. The assembly
+    // using it has no reference to that base class at all, only to DerivedMarkAttribute.
+    [Test]
+    public void NamedArgumentOfDerivedAttribute()
+    {
+        var responses = new Dictionary<string, LocationsResponse>
+        {
+            ["from source"] = FindUsages("Num = 3", 0),
+            ["from the decompiled declaration"] = FindUsagesFromDefinition("Num = 3", 0)
+        };
+
+        foreach (var started in responses)
+        {
+            AssertLinesContain(started.Key, "[DerivedMark(Num = 40)]", CompiledLines(started.Value, CompiledDerivedMarkedUser));
+        }
+    }
+
+    // Every expected text is in one of the lines and there are no lines besides those
+    private static void AssertLinesContain(string startedFrom, string expectedLinesContain, List<string> lines)
+    {
+        var found = $"{startedFrom}, found:\r\n{string.Join("\r\n", lines)}";
+        var expected = expectedLinesContain.Split('|');
+        foreach (var expectedText in expected)
+        {
+            Assert.True(lines.Any(line => line.Contains(expectedText)), $"No usage containing '{expectedText}' {found}");
+        }
+
+        Assert.AreEqual(expected.Length, lines.Count, found);
+    }
+
+    private static List<string> SourceLines(LocationsResponse response)
+    {
+        return response.Locations
+            .Where(l => l.Type == LocationType.SourceCode)
+            .Select(l => l.SourceText.Trim())
+            .ToList();
+    }
+
+    private static List<string> CompiledLines(LocationsResponse response, string containingType)
+    {
+        return response.Locations
+            .Where(l => l.Type == LocationType.Decompiled && l.ContainingTypeFullName == containingType)
+            .Select(l => l.SourceText.Trim())
+            .ToList();
+    }
+
+    // Goes to the definition from source, then asks for the usages of the declaration it landed on
+    private static LocationsResponse FindUsagesFromDefinition(string textToFind, int offset)
+    {
         var definition = (DecompileInfo)Send(Endpoints.DecompileGotoDefinition, SourceRequest(textToFind, offset))
             .Locations.Single();
 
-        var response = Send(Endpoints.DecompileFindUsages, new DecompiledLocationRequest
+        return Send(Endpoints.DecompileFindUsages, new DecompiledLocationRequest
         {
             Type = LocationType.Decompiled,
             Line = definition.Line,
@@ -61,12 +194,6 @@ public class ExternalFindUsagesModernTests
             ParentAssemblyFilePath = definition.ParentAssemblyFilePath,
             ContainingTypeFullName = definition.ContainingTypeFullName
         });
-
-        var inSource = response.Locations
-            .Where(l => l.Type == LocationType.SourceCode)
-            .Select(l => l.SourceText.Trim())
-            .ToList();
-        CollectionAssert.Contains(inSource, expectedLine);
     }
 
     // int + int is declared nowhere in source and has no counterpart Roslyn can point at
@@ -116,17 +243,7 @@ public class ExternalFindUsagesModernTests
 
     private static DecompiledLocationRequest SourceRequest(string textToFind, int offset)
     {
-        var lines = File.ReadAllLines(FilePath);
-        var lineIndex = Array.FindIndex(lines, l => l.Contains(textToFind));
-        Assert.GreaterOrEqual(lineIndex, 0, $"'{textToFind}' not found in {FilePath}");
-
-        return new DecompiledLocationRequest
-        {
-            FileName = FilePath,
-            Type = LocationType.SourceCode,
-            Line = lineIndex + 1,
-            Column = lines[lineIndex].IndexOf(textToFind, StringComparison.Ordinal) + offset
-        };
+        return ModernSource.Request(ModernSource.ExternalUser, textToFind, offset);
     }
 
     private static LocationsResponse Send(string command, DecompiledLocationRequest arguments)

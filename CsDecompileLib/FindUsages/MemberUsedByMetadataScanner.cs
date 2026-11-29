@@ -25,13 +25,16 @@ public class MemberUsedByMetadataScanner : IMetadataUsagesScanner<IMember>
     {
         var result = new List<ITypeDefinition>();
         var parentTypesAlreadyAdded = new HashSet<string>();
-        var typesInScope = _analyzerScope.GetTypesInScope(analyzedSymbol);
+        var isAttributeMember = IsMemberOfAttributeType(analyzedSymbol);
+        var typesInScope = _analyzerScope.GetTypesInScope(
+            analyzedSymbol,
+            isAttributeMember ? GetNamedArgumentName(analyzedSymbol) : null);
         foreach (var type in typesInScope)
         {
             var parentType = SymbolHelper.FindContainingType(type);
             if (!parentTypesAlreadyAdded.Contains(parentType.FullName))
             {
-                var typeUsesMethod = TypeUsesMethod(analyzedSymbol, type);
+                var typeUsesMethod = TypeUsesMethod(analyzedSymbol, type, isAttributeMember);
                 if (typeUsesMethod)
                 {
                     result.Add(parentType);
@@ -43,16 +46,13 @@ public class MemberUsedByMetadataScanner : IMetadataUsagesScanner<IMember>
         return result;
     }
 
-    private bool TypeUsesMethod(IMember analyzedSymbol, ITypeDefinition type)
+    private bool TypeUsesMethod(IMember analyzedSymbol, ITypeDefinition type, bool isAttributeMember)
     {
-        foreach (var attribute in type.GetAttributes())
+        if (isAttributeMember && IsUsedInAttributes(analyzedSymbol, type))
         {
-            if (attribute.Constructor?.MetadataToken == analyzedSymbol.MetadataToken)
-            {
-                return true;
-            }
+            return true;
         }
-        
+
         var isUsedInMethods = IsUsedInMethods(analyzedSymbol, type);
         if (isUsedInMethods)
         {
@@ -72,6 +72,127 @@ public class MemberUsedByMetadataScanner : IMetadataUsagesScanner<IMember>
         }
 
         return false;
+    }
+
+    // [Some(1, Name = "x")] uses the constructor of SomeAttribute and its Name property. Neither
+    // shows up in a method body: attributes live in metadata, on the type and on everything in it.
+    private static bool IsUsedInAttributes(IMember analyzedSymbol, ITypeDefinition type)
+    {
+        foreach (var attribute in GetAttributesIn(type))
+        {
+            if (AttributeUsesMember(attribute, analyzedSymbol))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsMemberOfAttributeType(IMember member)
+    {
+        var declaringType = member.DeclaringTypeDefinition;
+        if (declaringType == null)
+        {
+            return false;
+        }
+
+        if (member is not (IField or IProperty or IMethod { IsConstructor: true }))
+        {
+            return false;
+        }
+
+        return declaringType.IsDerivedFrom(KnownTypeCode.Attribute);
+    }
+
+    private static bool AttributeUsesMember(IAttribute attribute, IMember member)
+    {
+        if (member is IMethod)
+        {
+            return attribute.Constructor?.MemberDefinition.AreSameUsingToken(member) == true;
+        }
+
+        var attributeType = attribute.AttributeType?.GetDefinition();
+        if (attributeType == null)
+        {
+            return false;
+        }
+
+        // The named member can be declared by a base class of the attribute. That only works when
+        // the base class can be resolved from the module using the attribute, which has a reference
+        // to the assembly of the attribute and not to those of its base classes. A member used
+        // through an attribute deriving from its type in another assembly is not found.
+        if (!attributeType.GetAllBaseTypeDefinitions().Any(t => t.AreSameUsingToken(member.DeclaringTypeDefinition)))
+        {
+            return false;
+        }
+
+        return attribute.NamedArguments.Any(namedArgument => namedArgument.Name == member.Name);
+    }
+
+    // A field or property of an attribute type can be set through an attribute deriving from that
+    // type. The module doing that doesn't reference the type, only the name of the member.
+    private static string? GetNamedArgumentName(IMember attributeMember)
+    {
+        if (attributeMember is IMethod || attributeMember.DeclaringTypeDefinition.IsSealed)
+        {
+            return null;
+        }
+
+        return attributeMember.Name;
+    }
+
+    // Attributes on the assembly and the module ([assembly: Some]) belong to no type and are not found
+    private static IEnumerable<IAttribute> GetAttributesIn(ITypeDefinition type)
+    {
+        foreach (var attribute in type.GetAttributes())
+        {
+            yield return attribute;
+        }
+
+        foreach (var typeParameter in type.TypeParameters)
+        {
+            foreach (var attribute in typeParameter.GetAttributes())
+            {
+                yield return attribute;
+            }
+        }
+
+        foreach (var member in type.Members)
+        {
+            foreach (var attribute in member.GetAttributes())
+            {
+                yield return attribute;
+            }
+
+            var methods = member switch
+            {
+                IMethod method => new[] { method },
+                IProperty property => new[] { property.Getter, property.Setter },
+                IEvent @event => new[] { @event.AddAccessor, @event.RemoveAccessor, @event.InvokeAccessor },
+                _ => Array.Empty<IMethod>()
+            };
+
+            foreach (var method in methods)
+            {
+                if (method == null)
+                {
+                    continue;
+                }
+
+                // An accessor's own attributes; those of a method were returned above
+                var methodAttributes = method == member
+                    ? Enumerable.Empty<IAttribute>()
+                    : method.GetAttributes();
+                foreach (var attribute in methodAttributes
+                             .Concat(method.GetReturnTypeAttributes())
+                             .Concat(method.Parameters.SelectMany(p => p.GetAttributes()))
+                             .Concat(method.TypeParameters.SelectMany(p => p.GetAttributes())))
+                {
+                    yield return attribute;
+                }
+            }
+        }
     }
 
     private bool IsUsedInEvents(IMember analyzedSymbol, ITypeDefinition type)

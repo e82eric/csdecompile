@@ -50,6 +50,12 @@ public class ModernExternalUser
         var twice = text.Twice;
         var thrice = text.Thrice();
         var direct = ModernExtensions.get_Twice(text);
+        var thriceAnd = text.Thrice(4);
+        var width = text.Width;
+        text.Width = 5;
+        var blank = string.Blank();
+        var numberThrice = number.Thrice();
+        var second = new List<int>().Second();
         var aliased = new ModernAlias("b", 2);
         var summed = new ModernLocals().Sum(new List<string>());
         var described = new ModernCtor(1).Describe("p");
@@ -59,4 +65,10 @@ public class ModernExternalUser
         var attributedSum = attributed + attributed;
         attributed.MarkedMethod();
     }
+
+    [ModernMark(typeof(ModernPerson), Text = "inSource")]
+    public void MarkedByType() { }
+
+    [ModernMark(Num = 3)]
+    public int MarkedByDefault;
 }

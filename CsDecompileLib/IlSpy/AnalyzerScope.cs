@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection.Metadata;
 using ICSharpCode.Decompiler;
@@ -21,7 +22,7 @@ namespace CsDecompileLib.IlSpy
             _assemblyResolverFactory = assemblyResolverFactory;
         }
 
-        private IEnumerable<MetadataFile> GetModulesInScope(IEntity entity)
+        private IEnumerable<MetadataFile> GetModulesInScope(IEntity entity, byte[]? namedArgument)
         {
             Accessibility effectiveAccessibility;
             ITypeDefinition typeScope;
@@ -42,9 +43,9 @@ namespace CsDecompileLib.IlSpy
                 return new[] { typeScope.ParentModule.MetadataFile };
 
             if (effectiveAccessibility.LessThanOrEqual(Accessibility.Internal))
-                return GetModuleAndAnyFriends(typeScope);
+                return GetModuleAndAnyFriends(typeScope, namedArgument);
 
-            var result = GetReferencingModules(typeScope.ParentModule.MetadataFile, typeScope);
+            var result = GetReferencingModules(typeScope.ParentModule.MetadataFile, typeScope, namedArgument);
             return result;
         }
         
@@ -54,13 +55,14 @@ namespace CsDecompileLib.IlSpy
             string reflectionTypeScopeName,
             List<MetadataFile> result,
             HashSet<string> alreadyChecked,
-            IAssemblyResolver assemblyResolver)
+            IAssemblyResolver assemblyResolver,
+            byte[]? namedArgument)
         {
             var uniqueness = GetPeFileUniqueness(pefile);
             if (!alreadyChecked.Contains(uniqueness))
             {
                 alreadyChecked.Add(uniqueness);
-                var moduleReferencesScopeType = ModuleReferencesScopeType(pefile.Metadata, reflectionTypeScopeName, typeScopeNamespace);
+                var moduleReferencesScopeType = ModuleMayUseScopeType(pefile.Metadata, reflectionTypeScopeName, typeScopeNamespace, namedArgument);
                 if (moduleReferencesScopeType)
                 {
                     //THe GetAwaiter.GetResult should be ok here since it will only be async once in applications runtime.
@@ -84,7 +86,8 @@ namespace CsDecompileLib.IlSpy
                             reflectionTypeScopeName,
                             result,
                             alreadyChecked,
-                            assemblyResolver);
+                            assemblyResolver,
+                            namedArgument);
                     }
                 }
             }
@@ -114,7 +117,9 @@ namespace CsDecompileLib.IlSpy
             return (typeScope, effectiveAccessibility);
         }
 
-        public IEnumerable<ITypeDefinition> GetTypesInScope(IEntity entity)
+        // attributeNamedArgument: the name of the entity when it is a field or property that can be
+        // set as a named argument of an attribute deriving from its type, see ModuleMayUseScopeType
+        public IEnumerable<ITypeDefinition> GetTypesInScope(IEntity entity, string? attributeNamedArgument = null)
         {
             var (typeScope, effectiveAccessibility) = DetermineEffectiveAccessibility(entity);
             var isLocal = effectiveAccessibility.LessThanOrEqual(Accessibility.Private);
@@ -140,7 +145,7 @@ namespace CsDecompileLib.IlSpy
             else
             {
                 var result = new List<ITypeDefinition>();
-                var modulesInScope = GetModulesInScope(typeScope);
+                var modulesInScope = GetModulesInScope(typeScope, GetNamedArgumentBytes(attributeNamedArgument));
                 foreach (var module in modulesInScope)
                 {
                     var assemblyResolver = _assemblyResolverFactory.GetAssemblyResolver(module);
@@ -169,7 +174,7 @@ namespace CsDecompileLib.IlSpy
             return accessibility;
         }
 
-        private IEnumerable<MetadataFile> GetReferencingModules(MetadataFile self, ITypeDefinition typeScope)
+        private IEnumerable<MetadataFile> GetReferencingModules(MetadataFile self, ITypeDefinition typeScope, byte[]? namedArgument)
         {
             var result = new List<MetadataFile>();
             var alreadyChecked = new HashSet<string>();
@@ -190,13 +195,14 @@ namespace CsDecompileLib.IlSpy
                     topLevelType.MetadataName,
                     result,
                     alreadyChecked,
-                    resolver);
+                    resolver,
+                    namedArgument);
             }
 
             return result;
         }
 
-        private IEnumerable<MetadataFile> GetModuleAndAnyFriends(ITypeDefinition typeScope)
+        private IEnumerable<MetadataFile> GetModuleAndAnyFriends(ITypeDefinition typeScope, byte[]? namedArgument)
         {
             var result = new List<MetadataFile>();
             
@@ -223,7 +229,7 @@ namespace CsDecompileLib.IlSpy
                 {
                     if (friendAssemblies.Contains(module.Name))
                     {
-                        if (ModuleReferencesScopeType(module.Metadata, topLevelType.MetadataName, topLevelType.Namespace))
+                        if (ModuleMayUseScopeType(module.Metadata, topLevelType.MetadataName, topLevelType.Namespace, namedArgument))
                             result.Add(module);
                     }
                 }
@@ -242,6 +248,58 @@ namespace CsDecompileLib.IlSpy
             }
 
             return type;
+        }
+
+        // A module that uses a type or one of its members has a reference to the type. The exception
+        // is a named argument of an attribute, [Derived(Name = "x")] where Name is declared by a base
+        // class of DerivedAttribute: the module only references DerivedAttribute and stores the
+        // name of the member, so that name is looked for as well.
+        private bool ModuleMayUseScopeType(
+            MetadataReader metadata,
+            string typeScopeName,
+            string typeScopeNamespace,
+            byte[]? namedArgument)
+        {
+            if (ModuleReferencesScopeType(metadata, typeScopeName, typeScopeNamespace))
+            {
+                return true;
+            }
+
+            return namedArgument != null && ModuleHasAttributeContaining(metadata, namedArgument);
+        }
+
+        // The name of a named argument as it is stored in an attribute: its length, then the name
+        private static byte[]? GetNamedArgumentBytes(string? name)
+        {
+            if (name == null)
+            {
+                return null;
+            }
+
+            var builder = new BlobBuilder();
+            builder.WriteSerializedString(name);
+            return builder.ToArray();
+        }
+
+        // Can be true for an attribute that doesn't have the named argument, when the same bytes are
+        // part of another value. The types of such a module are looked at and nothing is found.
+        private static bool ModuleHasAttributeContaining(MetadataReader metadata, byte[] namedArgument)
+        {
+            foreach (var handle in metadata.CustomAttributes)
+            {
+                var value = metadata.GetCustomAttribute(handle).Value;
+                if (value.IsNil)
+                {
+                    continue;
+                }
+
+                if (metadata.GetBlobBytes(value).AsSpan().IndexOf(namedArgument) >= 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         bool ModuleReferencesScopeType(MetadataReader metadata, string typeScopeName, string typeScopeNamespace)
