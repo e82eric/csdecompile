@@ -130,7 +130,7 @@ internal static class HandlerFactory
         var getSymbolInfoCommandFactory = new GetSymbolInfoCommandFactory(_decompileWorkspace);
         var roslynLocationToCommandFactory = new RoslynLocationCommandFactory<INavigationCommand<SymbolInfo>>(
             _workspace,
-            ilSpySymbolFinder,
+            new SymbolMapper(ilSpySymbolFinder, _decompileWorkspace),
             getSymbolInfoCommandFactory);
         var classLevelVariableCommandProvider =
             new ClassLevelVariableCommandProvider<INavigationCommand<SymbolInfo>>(
@@ -183,7 +183,7 @@ internal static class HandlerFactory
             _workspace);
         var roslynSymbolInfoFinder = new RoslynLocationCommandFactory<INavigationCommand<LocationsResponse>>(
             _workspace,
-            ilSpySymbolFinder,
+            new SymbolMapper(ilSpySymbolFinder, _decompileWorkspace),
             gotoDefinitionCommandFactory);
         var memberInTypeFinder = new MemberNodeInTypeAstFinder();
         var assemblyLevelVariableCommandProvider = new AssemblyLevelVariableCommandProvider<INavigationCommand<LocationsResponse>>(
@@ -224,6 +224,7 @@ internal static class HandlerFactory
         var assemblyResolverFactory = new AssemblyResolverFactory(_peFileCache);
         var decompilerFactory = new DecompilerFactory(_decompilerTypeSystemFactory);
         var ilSpySymbolFinder = new IlSpySymbolFinder(_decompilerTypeSystemFactory);
+        var symbolMapper = new SymbolMapper(ilSpySymbolFinder, _decompileWorkspace);
         var analyzerScope = new AnalyzerScope(assemblyResolverFactory, _decompileWorkspace);
         var typesThatUseTypeAsBaseTypeMetadataScanner = new TypesThatUseTypeAsBaseTypeMetadataScanner(analyzerScope);
         var typeUsedAsBaseTypeFinder = new TypeUsedAsBaseTypeFinder();
@@ -240,7 +241,7 @@ internal static class HandlerFactory
         var ilSpyFindImplementationsCommandFactoryTemp = new RoslynFindImplementationsCommandFactory(
             ilSpyBaseTypeUsageFinder, ilSpyMemberImplementationFinder, _workspace);
         var everywhereSymbolInfoFinder2 = new EverywhereSymbolInfoFinder<LocationsResponse>(
-            _workspace, ilSpySymbolFinder, ilSpyFindImplementationsCommandFactoryTemp);
+            _workspace, symbolMapper, ilSpyFindImplementationsCommandFactoryTemp);
         var memberInTypeFinder = new MemberNodeInTypeAstFinder();
         var assemblyLevelVariableCommandProvider = new AssemblyLevelVariableCommandProvider<INavigationCommand<LocationsResponse>>(
             decompilerFactory,
@@ -253,7 +254,7 @@ internal static class HandlerFactory
             decompilerFactory);
         var everyWhereFindImplementationsCommandFactory = new EveryWhereFindImplementationsCommandFactory<LocationsResponse>(
             ilSpyFindImplementationsCommandFactoryTemp,
-            _decompileWorkspace);
+            symbolMapper);
         var classLevelFindImplementationsCommandFactory = new IlSpyCommandFactory<INavigationCommand<LocationsResponse>>(
             classLevelVariableCommandProvider,
             everyWhereFindImplementationsCommandFactory,
@@ -273,6 +274,7 @@ internal static class HandlerFactory
         var assemblyResolverFactory = new AssemblyResolverFactory(_peFileCache);
         var decompilerFactory = new DecompilerFactory(_decompilerTypeSystemFactory);
         var ilSpySymbolFinder = new IlSpySymbolFinder(_decompilerTypeSystemFactory);
+        var symbolMapper = new SymbolMapper(ilSpySymbolFinder, _decompileWorkspace);
         var analyzerScope = new AnalyzerScope(assemblyResolverFactory, _decompileWorkspace);
         var typeUsedByTypeIlScanner = new TypeUsedByTypeIlScanner(analyzerScope);
         var typeUsedInTypeFinder3 = new TypeUsedInTypeFinder();
@@ -321,7 +323,7 @@ internal static class HandlerFactory
             _workspace);
         var everywhereSymbolInfoFinder2 = new EverywhereSymbolInfoFinder<LocationsResponse>(
             _workspace,
-            ilSpySymbolFinder,
+            symbolMapper,
             findUsagesCommandFactory);
         var classLevelVariableCommandProvider = new ClassLevelVariableCommandProvider<INavigationCommand<LocationsResponse>>(
             ilSpySymbolFinder,
@@ -329,7 +331,7 @@ internal static class HandlerFactory
             decompilerFactory);
         var everyWhereFindImplementationsCommandFactory = new EveryWhereFindImplementationsCommandFactory<LocationsResponse>(
             findUsagesCommandFactory,
-            _decompileWorkspace);
+            symbolMapper);
         var classLevelFindImplementationsCommandFactory = new IlSpyCommandFactory<INavigationCommand<LocationsResponse>>(
             classLevelVariableCommandProvider,
             everyWhereFindImplementationsCommandFactory,

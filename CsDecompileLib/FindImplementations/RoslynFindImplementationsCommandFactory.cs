@@ -24,11 +24,6 @@ public class RoslynFindImplementationsCommandFactory : IlSpyFindImplementationsC
         throw new System.NotImplementedException();
     }
 
-    public INavigationCommand<LocationsResponse> GetForEnumField(IField field, string projectAssemblyFilePath)
-    {
-        throw new System.NotImplementedException();
-    }
-
     public INavigationCommand<LocationsResponse> GetForField(IField field, string projectAssemblyFilePath)
     {
         throw new System.NotImplementedException();

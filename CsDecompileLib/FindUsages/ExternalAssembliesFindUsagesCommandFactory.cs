@@ -87,19 +87,16 @@ public class ExternalAssembliesFindUsagesCommandFactory : IDecompilerCommandFact
         return result;
     }
     
+    // An enum member is a constant: compiled code that uses it holds its value and no reference to
+    // the field, so its usages are searched for in the types that use the enum.
     public INavigationCommand<LocationsResponse> GetForField(IField field, string projectAssemblyFilePath)
     {
+        var usagesFinder = field.DeclaringType.Kind == TypeKind.Enum
+            ? _enumFieldUsagesFinder
+            : _fieldUsagesFinder;
         var result = new IlSpyUsagesCommand<IMember, LocationsResponse>(
             field,
-            _fieldUsagesFinder);
-        return result;
-    }
-    
-    public INavigationCommand<LocationsResponse> GetForEnumField(IField field, string projectAssemblyFilePath)
-    {
-        var result = new IlSpyUsagesCommand<IMember, LocationsResponse>(
-            field,
-            _enumFieldUsagesFinder);
+            usagesFinder);
         return result;
     }
 

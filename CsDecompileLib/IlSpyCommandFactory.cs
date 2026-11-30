@@ -63,30 +63,14 @@ namespace CsDecompileLib
                 }
 
                 var symbolAtLocation = _symbolFinder.FindSymbolFromNode(node);
-                switch (symbolAtLocation)
+                // Not found when there is nothing that can be navigated to (a literal, a symbol
+                // kind that isn't handled)
+                if (!_commandFactory.TryGetForSymbol(symbolAtLocation, request.AssemblyFilePath, out result))
                 {
-                    case ITypeDefinition entity:
-                        result = _commandFactory.GetForType(entity, request.AssemblyFilePath);
-                        break;
-                    case IProperty property:
-                        result = _commandFactory.GetForProperty(property, request.AssemblyFilePath);
-                        break;
-                    case IEvent eventSymbol:
-                        result = _commandFactory.GetForEvent(eventSymbol, request.AssemblyFilePath);
-                        break;
-                    case IMethod method:
-                        result = _commandFactory.GetForMethod(method, request.AssemblyFilePath);
-                        break;
-                    case IField field:
-                        result = _commandFactory.GetForField(field, request.AssemblyFilePath);
-                        break;
-                    // Nothing that can be navigated to (a literal, a symbol kind that isn't handled)
-                    default:
-                        result = _commandFactory.SymbolNotFoundAtLocation(
-                            request.FileName ?? request.ContainingTypeFullName,
-                            request.Line,
-                            request.Column);
-                        break;
+                    result = _commandFactory.SymbolNotFoundAtLocation(
+                        request.FileName ?? request.ContainingTypeFullName,
+                        request.Line,
+                        request.Column);
                 }
             }
 

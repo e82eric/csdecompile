@@ -3,9 +3,12 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CsDecompileLib.IlSpy;
+using ICSharpCode.Decompiler.TypeSystem;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FindSymbols;
 using Microsoft.CodeAnalysis.Text;
+using ISymbol = Microsoft.CodeAnalysis.ISymbol;
+using SymbolKind = Microsoft.CodeAnalysis.SymbolKind;
 
 namespace CsDecompileLib.Roslyn
 {
@@ -13,17 +16,17 @@ namespace CsDecompileLib.Roslyn
         : INavigationCommandFactoryAsync<TCommandType, DecompiledLocationRequest>
     {
         private readonly ICsDecompileWorkspace _workspace;
-        private readonly IlSpySymbolFinder _ilSpySymbolFinder;
+        private readonly SymbolMapper _symbolMapper;
         private readonly ICommandFactory<TCommandType> _gotoDefinitionCommandFactory;
 
         public RoslynLocationCommandFactory(
             ICsDecompileWorkspace workspace,
-            IlSpySymbolFinder ilSpySymbolFinder,
+            SymbolMapper symbolMapper,
             ICommandFactory<TCommandType> gotoDefinitionCommandFactory)
         {
             _gotoDefinitionCommandFactory = gotoDefinitionCommandFactory;
             _workspace = workspace;
-            _ilSpySymbolFinder = ilSpySymbolFinder;
+            _symbolMapper = symbolMapper;
         }
 
         public async Task<TCommandType> Get(DecompiledLocationRequest request)
@@ -63,114 +66,26 @@ namespace CsDecompileLib.Roslyn
 
             // Roslyn knows the symbol. If it can't be matched in the decompiled assembly that is
             // reported by name rather than jumping somewhere nearby.
-            var memberNotFound = _gotoDefinitionCommandFactory.GetForMemberNotFound(DescribeSymbol(roslynSymbol));
+            var memberNotFound = _gotoDefinitionCommandFactory.GetForMemberNotFound(SymbolMapper.Describe(roslynSymbol));
 
-            if (roslynSymbol.ContainingType is { IsExtension: true })
+            var entity = _symbolMapper.ToIlSpy(roslynSymbol, assemblyFilePath);
+            if (entity == null)
             {
-                var extensionMember = _ilSpySymbolFinder.FindExtensionMember(assemblyFilePath, roslynSymbol);
-                return extensionMember switch
-                {
-                    ICSharpCode.Decompiler.TypeSystem.IProperty extensionProperty =>
-                        _gotoDefinitionCommandFactory.GetForProperty(extensionProperty, projectOutputFilePath),
-                    ICSharpCode.Decompiler.TypeSystem.IMethod extensionMethod =>
-                        _gotoDefinitionCommandFactory.GetForMethod(extensionMethod, projectOutputFilePath),
-                    _ => memberNotFound
-                };
+                return memberNotFound;
             }
 
-            switch (roslynSymbol.Kind)
+            // A direct call to the static method behind an extension block member
+            // (Extensions.get_Twice(text)) goes to the member in the block. Go to definition does
+            // that for any start, symbol info only here: from decompiled code it describes the
+            // static method.
+            if (entity is IMethod method)
             {
-                case SymbolKind.NamedType:
-                    var ilSpyTypeDefinition = _ilSpySymbolFinder.FindTypeDefinition(
-                        assemblyFilePath,
-                        roslynSymbol.GetSymbolName());
-
-                    if (ilSpyTypeDefinition == null)
-                    {
-                        return memberNotFound;
-                    }
-
-                    result = _gotoDefinitionCommandFactory.GetForType(ilSpyTypeDefinition, projectOutputFilePath);
-                    break;
-                case SymbolKind.Property:
-                    var property = (IPropertySymbol)roslynSymbol;
-                    var ilspyProperty = _ilSpySymbolFinder.FindProperty(
-                        assemblyFilePath,
-                        property);
-                    if (ilspyProperty == null)
-                    {
-                        return memberNotFound;
-                    }
-
-                    result = _gotoDefinitionCommandFactory.GetForProperty(ilspyProperty, projectOutputFilePath);
-                    break;
-                case SymbolKind.Event:
-                    var eventSymbol = (IEventSymbol)roslynSymbol;
-                    var ilspyEvent = _ilSpySymbolFinder.FindEvent(
-                        assemblyFilePath,
-                        eventSymbol);
-                    if (ilspyEvent == null)
-                    {
-                        return memberNotFound;
-                    }
-
-                    result = _gotoDefinitionCommandFactory.GetForEvent(ilspyEvent, projectOutputFilePath);
-                    break;
-                case SymbolKind.Method:
-                    var method = (IMethodSymbol)roslynSymbol;
-
-                    var ilSpyMethod = _ilSpySymbolFinder.FindMethod(
-                        assemblyFilePath,
-                        method);
-
-                    if (ilSpyMethod == null)
-                    {
-                        return memberNotFound;
-                    }
-
-                    // A direct call to the static method behind an extension block member
-                    // (Extensions.get_Twice(text)) goes to the member in the block
-                    result = ExtensionBlockMembers.GetDeclaredMember(ilSpyMethod) switch
-                    {
-                        ICSharpCode.Decompiler.TypeSystem.IProperty extensionProperty =>
-                            _gotoDefinitionCommandFactory.GetForProperty(extensionProperty, projectOutputFilePath),
-                        ICSharpCode.Decompiler.TypeSystem.IMethod mappedMethod =>
-                            _gotoDefinitionCommandFactory.GetForMethod(mappedMethod, projectOutputFilePath),
-                        _ => _gotoDefinitionCommandFactory.GetForMethod(ilSpyMethod, projectOutputFilePath)
-                    };
-                    break;
-                case SymbolKind.Field:
-                    //I guess the field could be defined in a base class defined in a base assembly
-                    var field = (IFieldSymbol)roslynSymbol;
-                    var ilSpyField = _ilSpySymbolFinder.FindField(
-                        assemblyFilePath,
-                        field);
-
-                    if (ilSpyField == null)
-                    {
-                        return memberNotFound;
-                    }
-
-                    result = _gotoDefinitionCommandFactory.GetForField(ilSpyField, projectOutputFilePath);
-                    break;
-                default:
-                    return memberNotFound;
+                entity = ExtensionBlockMembers.GetDeclaredMember(method);
             }
 
-            return result;
-        }
-
-        // Namespace.Outer+Inner.Member, the same form ILSpy uses for the type
-        private static string DescribeSymbol(ISymbol symbol)
-        {
-            if (symbol is INamedTypeSymbol)
-            {
-                return symbol.GetSymbolName();
-            }
-
-            return symbol.ContainingType == null
-                ? symbol.ToDisplayString()
-                : $"{symbol.GetSymbolName()}.{symbol.MetadataName}";
+            return _gotoDefinitionCommandFactory.TryGetForSymbol(entity, projectOutputFilePath, out var command)
+                ? command
+                : memberNotFound;
         }
 
         // Some symbols have no declaration of their own to go to. Use the nearest one that does.

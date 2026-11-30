@@ -5,11 +5,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using CsDecompileLib.FindImplementations;
 using CsDecompileLib.IlSpy;
+using ICSharpCode.Decompiler.TypeSystem;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FindSymbols;
 using Microsoft.CodeAnalysis.Text;
-using CsDecompileLib.Roslyn;
-using TypeKind = ICSharpCode.Decompiler.TypeSystem.TypeKind;
+using ISymbol = Microsoft.CodeAnalysis.ISymbol;
 
 namespace CsDecompileLib;
 
@@ -18,17 +18,17 @@ public class EverywhereSymbolInfoFinder<TCommandResponseType>
     where TCommandResponseType :LocationsResponse, new()
 {
     private readonly ICsDecompileWorkspace _workspace;
-    private readonly IlSpySymbolFinder _ilSpySymbolFinder;
+    private readonly SymbolMapper _symbolMapper;
     private readonly ICommandFactory<INavigationCommand<TCommandResponseType>> _commandFactory;
 
     public EverywhereSymbolInfoFinder(
         ICsDecompileWorkspace workspace,
-        IlSpySymbolFinder ilSpySymbolFinder,
+        SymbolMapper symbolMapper,
         ICommandFactory<INavigationCommand<TCommandResponseType>> commandFactory)
     {
         _commandFactory = commandFactory;
         _workspace = workspace;
-        _ilSpySymbolFinder = ilSpySymbolFinder;
+        _symbolMapper = symbolMapper;
     }
         
     public async Task<INavigationCommand<TCommandResponseType>> Get(DecompiledLocationRequest request)
@@ -62,100 +62,17 @@ public class EverywhereSymbolInfoFinder<TCommandResponseType>
             
         // Roslyn knows the symbol. If it can't be matched in the decompiled assembly that is
         // reported by name instead of failing later on a missing symbol.
-        var memberNotFound = _commandFactory.GetForMemberNotFound(
-            roslynSymbol is INamedTypeSymbol || roslynSymbol.ContainingType == null
-                ? (roslynSymbol is INamedTypeSymbol ? roslynSymbol.GetSymbolName() : roslynSymbol.ToDisplayString())
-                : $"{roslynSymbol.GetSymbolName()}.{roslynSymbol.MetadataName}");
+        var memberNotFound = _commandFactory.GetForMemberNotFound(SymbolMapper.Describe(roslynSymbol));
 
-        // A member of an extension block is not found by the name of its type, which is generated
-        if (roslynSymbol.ContainingType is { IsExtension: true })
+        var entity = _symbolMapper.ToIlSpy(roslynSymbol, assemblyFilePath);
+        if (entity == null)
         {
-            var extensionMember = _ilSpySymbolFinder.FindExtensionMember(assemblyFilePath, roslynSymbol);
-            var extensionCommand = extensionMember switch
-            {
-                ICSharpCode.Decompiler.TypeSystem.IProperty extensionProperty =>
-                    _commandFactory.GetForProperty(extensionProperty, projectOutputFilePath),
-                ICSharpCode.Decompiler.TypeSystem.IMethod extensionMethod =>
-                    _commandFactory.GetForMethod(extensionMethod, projectOutputFilePath),
-                _ => null
-            };
-
-            return extensionCommand == null
-                ? memberNotFound
-                : new EverywhereImplementationsCommand<TCommandResponseType>(roslynCommand, extensionCommand);
+            return memberNotFound;
         }
 
-        INavigationCommand<TCommandResponseType> ilSpyCommand = default;
-        switch (roslynSymbol.Kind)
+        if (!_commandFactory.TryGetForSymbol(entity, projectOutputFilePath, out var ilSpyCommand))
         {
-            case SymbolKind.NamedType:
-                var ilSpyTypeDefinition = _ilSpySymbolFinder.FindTypeDefinition(
-                    assemblyFilePath,
-                    roslynSymbol.GetSymbolName());
-                if (ilSpyTypeDefinition == null)
-                {
-                    return memberNotFound;
-                }
-
-                ilSpyCommand = _commandFactory.GetForType(ilSpyTypeDefinition, projectOutputFilePath);
-                break;
-            case SymbolKind.Property:
-                var property = (IPropertySymbol)roslynSymbol;
-                var ilspyProperty = _ilSpySymbolFinder.FindProperty(
-                        assemblyFilePath,
-                        property);
-                if (ilspyProperty == null)
-                {
-                    return memberNotFound;
-                }
-
-                ilSpyCommand = _commandFactory.GetForProperty(ilspyProperty, projectOutputFilePath);
-                break;
-            case SymbolKind.Event:
-                var @event = (IEventSymbol)roslynSymbol;
-                var ilspyEvent = _ilSpySymbolFinder.FindEvent(
-                        assemblyFilePath,
-                        @event);
-                if (ilspyEvent == null)
-                {
-                    return memberNotFound;
-                }
-
-                ilSpyCommand = _commandFactory.GetForEvent(ilspyEvent, projectOutputFilePath);
-                break;
-            case SymbolKind.Field:
-                var fieldSymbol = (IFieldSymbol)roslynSymbol;
-                var ilspyField = _ilSpySymbolFinder.FindField(
-                    assemblyFilePath,
-                    fieldSymbol);
-                if (ilspyField == null)
-                {
-                    return memberNotFound;
-                }
-
-                if (ilspyField.DeclaringType.Kind == TypeKind.Enum)
-                {
-                    ilSpyCommand = _commandFactory.GetForEnumField(ilspyField, projectOutputFilePath);
-                }
-                else
-                {
-                    ilSpyCommand = _commandFactory.GetForField(ilspyField, projectOutputFilePath);
-                }
-                break;
-            case SymbolKind.Method:
-                var method = (IMethodSymbol)roslynSymbol;
-                var ilSpyMethod = _ilSpySymbolFinder.FindMethod(
-                    assemblyFilePath,
-                    method);
-                if (ilSpyMethod == null)
-                {
-                    return memberNotFound;
-                }
-
-                ilSpyCommand = _commandFactory.GetForMethod(ilSpyMethod, projectOutputFilePath);
-                break;
-            default:
-                return memberNotFound;
+            return memberNotFound;
         }
 
         var result = new EverywhereImplementationsCommand<TCommandResponseType>(roslynCommand, ilSpyCommand);

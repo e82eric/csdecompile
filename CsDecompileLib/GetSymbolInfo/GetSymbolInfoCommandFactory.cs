@@ -69,11 +69,6 @@ public class GetSymbolInfoCommandFactory : ICommandFactory<INavigationCommand<Sy
         throw new System.NotImplementedException();
     }
 
-    public INavigationCommand<SymbolInfo> GetForEnumField(IField field, string projectAssemblyFilePath)
-    {
-        throw new System.NotImplementedException();
-    }
-
     public INavigationCommand<SymbolInfo> GetForField(IField field, string assemblyFilePath)
     {
         if (field.ParentModule == null)

@@ -92,11 +92,6 @@ namespace CsDecompileLib.GotoDefinition
             return new EverywhereGoToNamespaceDefinitionCommand(_ilSpyTypesRepository, _roslynAllTypesRepository, namespaceString);
         }
 
-        public INavigationCommand<LocationsResponse> GetForEnumField(IField field, string projectAssemblyFilePath)
-        {
-            throw new System.NotImplementedException();
-        }
-
         public INavigationCommand<LocationsResponse> GetForField(IField field, string assemblyFilePath)
         {
             var result = new GoToDefinitionCommand<IField>(field, _fieldFinder, assemblyFilePath);
