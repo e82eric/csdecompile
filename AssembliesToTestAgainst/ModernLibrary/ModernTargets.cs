@@ -43,6 +43,24 @@ public enum ModernColor
     Blue
 }
 
+// Types nothing can derive from, and one that a class here and a class in source derive from
+public sealed class ModernSealed
+{
+}
+
+public struct ModernPoint
+{
+    public int X;
+}
+
+public class ModernBase
+{
+}
+
+public class ModernDerived : ModernBase
+{
+}
+
 public class ModernPrimary(int seed)
 {
     public int Next() => seed + 1;

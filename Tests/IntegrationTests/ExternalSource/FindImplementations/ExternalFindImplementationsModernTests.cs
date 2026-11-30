@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using CsDecompileLib;
 using NUnit.Framework;
@@ -106,6 +107,72 @@ public class ExternalFindImplementationsModernTests
             ModernSource.DecompiledTokenRequest(textToFind, lineToFind, tokenToRequest));
 
         AssertNoImplementations(response);
+    }
+
+    // Nothing can derive from a sealed class, a struct, an enum or string. Asked from source and
+    // from the declaration in decompiled code.
+    [TestCase("ModernSealed sealedOne", 0)]
+    [TestCase("ModernPoint point", 0)]
+    [TestCase("ModernColor.Green", 0)]
+    [TestCase("string text", 0)]
+    public void SealedTypeHasNoImplementations(string textToFind, int offset)
+    {
+        var requests = ModernSource.RequestsFromEveryStart(textToFind, offset, null, null);
+        foreach (var started in requests)
+        {
+            var response = Execute(Endpoints.DecompileFindImplementations, started.Value);
+
+            Assert.True(response.Success, $"{started.Key}: {response.Message}");
+            CollectionAssert.IsEmpty(response.Body.Locations.Select(l => l.SourceText), started.Key);
+        }
+    }
+
+    // The same from where a sealed type is used in decompiled code
+    [Test]
+    public void SealedTypeUsedInDecompiledCodeHasNoImplementations()
+    {
+        var requests = new Dictionary<string, DecompiledLocationRequest>
+        {
+            ["enum"] = ModernSource.DecompiledNestedUserRequest("ModernColor.Green", "ModernColor"),
+            ["string"] = ModernSource.DecompiledTokenRequest("Thrice()", "extension\\(string s\\)", "extension\\((?<token>string) s\\)"),
+            ["int"] = ModernSource.DecompiledTokenRequest("ModernPrimary(1)", "class ModernPrimary\\(", "\\((?<token>int) seed\\)")
+        };
+        foreach (var started in requests)
+        {
+            var response = Execute(Endpoints.DecompileFindImplementations, started.Value);
+
+            Assert.True(response.Success, $"{started.Key}: {response.Message}");
+            CollectionAssert.IsEmpty(response.Body.Locations.Select(l => l.SourceText), started.Key);
+        }
+    }
+
+    // A class that a class in the compiled library and a class in source derive from: both are
+    // found, and nothing else, from source, from the declaration in decompiled code and from
+    // where the class is named in decompiled code
+    [Test]
+    public void DerivedTypesInCompiledCodeAndInSource()
+    {
+        var requests = ModernSource.RequestsFromEveryStart("ModernBase modernBase", 0, null, null);
+        requests["from a decompiled usage"] = ModernSource.DecompiledTokenRequest(
+            "ModernDerived modernDerived",
+            "class ModernDerived : ModernBase",
+            ": (?<token>ModernBase)");
+        var expected = new[]
+        {
+            "Decompiled ModernLibrary.ModernDerived: public class ModernDerived : ModernBase",
+            "SourceCode LibraryThatReferencesModernLibrary.ModernSourceDerived: public class ModernSourceDerived : ModernBase"
+        };
+
+        foreach (var started in requests)
+        {
+            var response = Execute(Endpoints.DecompileFindImplementations, started.Value);
+
+            Assert.True(response.Success, $"{started.Key}: {response.Message}");
+            CollectionAssert.AreEquivalent(
+                expected,
+                response.Body.Locations.Select(l => $"{l.Type} {l.ContainingTypeFullName}: {l.SourceText.Trim()}"),
+                started.Key);
+        }
     }
 
     // int + int is declared nowhere in source and has no counterpart in a compiled assembly

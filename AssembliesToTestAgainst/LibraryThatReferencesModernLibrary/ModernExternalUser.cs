@@ -65,6 +65,10 @@ public class ModernExternalUser
         var attributedSum = attributed + attributed;
         attributed.MarkedMethod();
         var color = ModernColor.Green;
+        ModernSealed sealedOne = new ModernSealed();
+        ModernPoint point = new ModernPoint();
+        ModernBase modernBase = new ModernDerived();
+        ModernDerived modernDerived = new ModernDerived();
     }
 
     [ModernMark(typeof(ModernPerson), Text = "inSource")]
@@ -72,4 +76,8 @@ public class ModernExternalUser
 
     [ModernMark(Num = 3)]
     public int MarkedByDefault;
+}
+
+public class ModernSourceDerived : ModernBase
+{
 }
