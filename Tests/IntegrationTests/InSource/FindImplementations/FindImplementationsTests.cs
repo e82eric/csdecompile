@@ -18,12 +18,8 @@ public class FindImplementationsTests : FindImplementationsTestsBase
             line:1,
             new []
             {
-                //I guess right now we are including the declaration in the response
-                new ExpectedImplementation(
-                    LocationType.SourceCode,
-                    "public class InSourceFindImplementationsBaseClass",
-                    "InSourceFindImplementationsBaseClass",
-                    "LibraryThatReferencesLibrary.InSourceFindImplementationsBaseClass"),
+                // The position is on the declaration of the inheritor. Nothing derives from it,
+                // the declaration itself is part of the answer.
                 new ExpectedImplementation(
                     LocationType.SourceCode,
                     "public class InSourceFindImplementationsBaseClassInheritor : InSourceFindImplementationsBaseClass",

@@ -10,15 +10,19 @@ namespace IntegrationTests;
 
 public static class ImplementationAsserts
 {
+    // The locations are the expected ones: each one is expected, each expected one is there, and
+    // one that is expected twice is there twice. The order doesn't matter.
+    // Also checks that the text of each location is the text of the line it points at.
     public static void AssertSame(
         ResponsePacket<LocationsResponse> response,
         IEnumerable<ExpectedImplementation> expected)
     {
-        Assert.True(response.Success);
+        Assert.True(response.Success, response.Message);
 
+        var notFoundYet = expected.ToList();
         foreach (var implementation in response.Body.Locations)
         {
-            var foundExpected = AssertExpectedInImplementations(expected, implementation);
+            var foundExpected = TakeExpected(notFoundYet, implementation, response);
 
             string[] lines = null;
             switch (implementation.Type)
@@ -33,63 +37,75 @@ public static class ImplementationAsserts
 
             var sourceLine = lines[implementation.Line - 1].Trim();
 
-            string errorMessage = "";
-            var sourceContainsLine = foundExpected.Line.Contains(sourceLine);
-            if (sourceContainsLine)
-            {
-                errorMessage = "Expected line not in source\r\n" +
-                               $"\texpected line: {foundExpected.Line}\r\n" +
-                               $"\tsource line: {sourceLine}\r\n";
-            }
-            Assert.True(sourceContainsLine, errorMessage);
+            Assert.True(
+                foundExpected.Line.Contains(sourceLine),
+                "Expected line not in source\r\n" +
+                $"\texpected line: {foundExpected.Line}\r\n" +
+                $"\tsource line: {sourceLine}\r\n");
             Assert.AreEqual(implementation.SourceText, sourceLine);
         }
+
+        AssertAllFound(notFoundYet, response);
     }
 
+    // The same without reading the lines the locations point at
     public static void AssertSame2(
         ResponsePacket<LocationsResponse> response,
         IEnumerable<ExpectedImplementation> expected)
     {
-        Assert.True(response.Success);
+        Assert.True(response.Success, response.Message);
 
+        var notFoundYet = expected.ToList();
         foreach (var implementation in response.Body.Locations)
         {
-            AssertExpectedInImplementations(expected, implementation);
+            TakeExpected(notFoundYet, implementation, response);
         }
+
+        AssertAllFound(notFoundYet, response);
     }
 
-    private static ExpectedImplementation AssertExpectedInImplementations(IEnumerable<ExpectedImplementation> expected, ResponseLocation implementation)
+    // Takes the expected location that the returned one is out of those not found yet, so that a
+    // location returned more often than it is expected fails
+    private static ExpectedImplementation TakeExpected(
+        List<ExpectedImplementation> notFoundYet,
+        ResponseLocation implementation,
+        ResponsePacket<LocationsResponse> response)
     {
-        var foundExpected = expected.FirstOrDefault(e =>
+        var foundExpected = notFoundYet.FirstOrDefault(e =>
             e.ShortName == implementation.ContainingTypeShortName &&
             e.FullName == implementation.ContainingTypeFullName &&
             e.Type == implementation.Type &&
             e.Line == implementation.SourceText);
 
-        string errorMessage = "";
-        if (foundExpected == null)
-        {
-            int numberOfShortNameMatches =
-                expected.Count(e => e.ShortName == implementation.ContainingTypeShortName);
-            int numberOfFullNameMatches = expected.Count(e => e.FullName == implementation.ContainingTypeFullName);
-            int numberOfTypeMatches = expected.Count(e => e.Type == implementation.Type);
-            int numberOfLineMatches = expected.Count(e => e.Line == implementation.SourceText);
-            errorMessage =
-                $"Could not find implementation in expected\r\n" +
-                $"\tShortName: {implementation.ContainingTypeShortName} \r\n" +
-                $"\tFullName: {implementation.ContainingTypeFullName} \r\n" +
-                $"\tType: {implementation.Type} \r\n" +
-                $"\tLine: {implementation.SourceText} \r\n" +
-                $"\tShortName matches: {numberOfShortNameMatches} \r\n" +
-                $"\tFullName matches: {numberOfFullNameMatches} \r\n" +
-                $"\tType matches: {numberOfTypeMatches} \r\n" +
-                $"\tLine matches: {numberOfLineMatches} \r\n";
-        }
-
-        Assert.NotNull(foundExpected, errorMessage);
-        Assert.AreEqual(foundExpected.Type, implementation.Type);
-        Assert.AreEqual(foundExpected.ShortName, implementation.ContainingTypeShortName);
+        Assert.NotNull(
+            foundExpected,
+            "Returned but not expected, or returned more often than expected:\r\n" +
+            $"\t{Describe(implementation)}\r\n" +
+            $"Everything returned:\r\n{Describe(response)}");
+        notFoundYet.Remove(foundExpected);
         return foundExpected;
+    }
+
+    private static void AssertAllFound(
+        List<ExpectedImplementation> notFoundYet,
+        ResponsePacket<LocationsResponse> response)
+    {
+        var missing = string.Join(
+            "\r\n",
+            notFoundYet.Select(e => $"\t{e.Type} {e.FullName} ({e.ShortName}): {e.Line}"));
+        Assert.IsEmpty(
+            notFoundYet,
+            $"Expected but not returned:\r\n{missing}\r\nEverything returned:\r\n{Describe(response)}");
+    }
+
+    private static string Describe(ResponsePacket<LocationsResponse> response)
+    {
+        return string.Join("\r\n", response.Body.Locations.Select(l => $"\t{Describe(l)}"));
+    }
+
+    private static string Describe(ResponseLocation location)
+    {
+        return $"{location.Type} {location.ContainingTypeFullName} ({location.ContainingTypeShortName}): {location.SourceText}";
     }
 
     private static string[] ExternalGetLines(ResponseLocation implementation)
