@@ -14,5 +14,10 @@ public class ModernNestedUser
         compiledInner.InnerProp = 2;
         var compiledDeepest = new ModernOuter.Inner.Deepest();
         compiledDeepest.DeepestMethod();
+        compiledInner.InnerEvent += OnInner;
+        var compiledColor = ModernColor.Green;
+        ModernApi.Arity<string>(3);
     }
+
+    private void OnInner(object? sender, System.EventArgs e) { }
 }

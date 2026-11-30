@@ -100,6 +100,51 @@ public class ExternalGetSymbolInfoModernTests
         Assert.AreEqual(expectedOverloads, Overloads(symbolInfo));
     }
 
+    // One symbol of each other kind, from source, from its declaration in decompiled code and from
+    // its use in the decompiled code of a compiled assembly. An enum member is a field.
+    [TestCase("InnerMethod()", 0, ".InnerMethod();", "InnerMethod", "Method", "ModernLibrary.ModernOuter+Inner.InnerMethod")]
+    [TestCase("Arity<string>(1)", 0, "Arity<string>(3)", "Arity", "Method", "ModernLibrary.ModernApi.Arity")]
+    [TestCase("inner.InnerProp", 6, ".InnerProp = 2", "InnerProp", "Property", "ModernLibrary.ModernOuter+Inner.InnerProp")]
+    [TestCase("InnerEvent +=", 0, "InnerEvent +=", "InnerEvent", "Event", "ModernLibrary.ModernOuter+Inner.InnerEvent")]
+    [TestCase("inner.InnerField", 6, ".InnerField = 1", "InnerField", "Field", "ModernLibrary.ModernOuter+Inner.InnerField")]
+    [TestCase("ModernColor.Green", 12, "ModernColor.Green", "Green", "Field", "ModernLibrary.ModernColor.Green")]
+    [TestCase("ModernColor.Green", 0, "ModernColor.Green", "ModernColor", "TypeDefinition", "ModernLibrary.ModernColor")]
+    [TestCase("ModernAttributed(1)", 0, null, ".ctor", "Constructor", "ModernLibrary.ModernAttributed..ctor")]
+    public void SymbolOfEachKindFromEveryStart(
+        string textToFind,
+        int offset,
+        string decompiledUsageLineContains,
+        string expectedName,
+        string expectedKind,
+        string expectedFullName)
+    {
+        var requests = ModernSource.RequestsFromEveryStart(textToFind, offset, decompiledUsageLineContains, expectedName);
+        foreach (var started in requests)
+        {
+            var symbolInfo = Execute<SymbolInfo>(Endpoints.SymbolInfo, started.Value);
+
+            Assert.AreEqual(expectedName, symbolInfo.DisplayName, started.Key);
+            Assert.AreEqual(expectedKind, symbolInfo.Kind, started.Key);
+            Assert.AreEqual("ModernLibrary", symbolInfo.ParentAssemblyName, started.Key);
+            Assert.AreEqual(expectedFullName, symbolInfo.Properties["FullName"], started.Key);
+        }
+    }
+
+    // int + int is declared nowhere in source and has no counterpart in a compiled assembly
+    [Test]
+    public void BuiltInOperatorIsReportedAsNotFound()
+    {
+        var response = TestHarness.DotNetCoreIoClient.ExecuteCommand<DecompiledLocationRequest, SymbolInfo>(
+            new CommandPacket<DecompiledLocationRequest>
+            {
+                Command = Endpoints.SymbolInfo,
+                Arguments = ModernSource.Request(ModernSource.ExternalUser, "number + 2", 7)
+            });
+
+        Assert.False(response.Success);
+        Assert.AreEqual("MEMBER_NOT_FOUND System.Int32.op_Addition", response.Message);
+    }
+
     // name:type of each parameter, null when the symbol is not a method
     private static string Parameters(SymbolInfo symbolInfo)
     {

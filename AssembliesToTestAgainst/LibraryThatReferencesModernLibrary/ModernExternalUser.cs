@@ -64,6 +64,7 @@ public class ModernExternalUser
         var attributedIndex = attributed[2];
         var attributedSum = attributed + attributed;
         attributed.MarkedMethod();
+        var color = ModernColor.Green;
     }
 
     [ModernMark(typeof(ModernPerson), Text = "inSource")]

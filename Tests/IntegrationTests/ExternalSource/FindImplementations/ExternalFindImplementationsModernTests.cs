@@ -72,6 +72,54 @@ public class ExternalFindImplementationsModernTests
         AssertNoImplementations(response);
     }
 
+    // Members of the other kinds that are not virtual, from source, from their declaration in
+    // decompiled code and from their use in the decompiled code of a compiled assembly
+    [TestCase("ModernOuter.Inner()", 12, "new ModernOuter.Inner()", "Inner")]
+    [TestCase("InnerMethod()", 0, ".InnerMethod();", "InnerMethod")]
+    [TestCase("Arity<string>(1)", 0, "Arity<string>(3)", "Arity")]
+    [TestCase("inner.InnerProp", 6, ".InnerProp = 2", "InnerProp")]
+    [TestCase("InnerEvent +=", 0, "InnerEvent +=", "InnerEvent")]
+    [TestCase("ModernAttributed(1)", 0, null, null)]
+    public void MemberOfEachKindFromEveryStartHasNoImplementations(
+        string textToFind,
+        int offset,
+        string decompiledUsageLineContains,
+        string decompiledUsageToken)
+    {
+        var requests = ModernSource.RequestsFromEveryStart(textToFind, offset, decompiledUsageLineContains, decompiledUsageToken);
+        foreach (var started in requests)
+        {
+            var response = Execute(Endpoints.DecompileFindImplementations, started.Value);
+
+            Assert.True(response.Success, $"{started.Key}: {response.Message}");
+            CollectionAssert.IsEmpty(response.Body.Locations.Select(l => l.SourceText), started.Key);
+        }
+    }
+
+    // A type parameter in decompiled code stands for the type or method that declares it
+    [TestCase("Take(1)", "public void Take\\(T item\\)", "Take\\((?<token>T) item\\)")]
+    [TestCase("GenericParam(new List<int>", "GenericParam<T>\\(List<T> items\\)", "List<(?<token>T)> items")]
+    public void TypeParameterInDecompiledCodeHasNoImplementations(string textToFind, string lineToFind, string tokenToRequest)
+    {
+        var response = Execute(
+            Endpoints.DecompileFindImplementations,
+            ModernSource.DecompiledTokenRequest(textToFind, lineToFind, tokenToRequest));
+
+        AssertNoImplementations(response);
+    }
+
+    // int + int is declared nowhere in source and has no counterpart in a compiled assembly
+    [Test]
+    public void BuiltInOperatorIsReportedAsNotFound()
+    {
+        var response = Execute(
+            Endpoints.DecompileFindImplementations,
+            ModernSource.Request(ModernSource.ExternalUser, "number + 2", 7));
+
+        Assert.False(response.Success);
+        Assert.AreEqual("MEMBER_NOT_FOUND System.Int32.op_Addition", response.Message);
+    }
+
     private static void AssertNoImplementations(ResponsePacket<LocationsResponse> response)
     {
         Assert.True(response.Success, response.Message);

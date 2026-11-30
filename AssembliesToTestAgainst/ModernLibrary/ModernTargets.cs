@@ -36,6 +36,13 @@ public class ModernGeneric<T>
     public void Raise() => GenEvent?.Invoke(this, EventArgs.Empty);
 }
 
+public enum ModernColor
+{
+    Red,
+    Green,
+    Blue
+}
+
 public class ModernPrimary(int seed)
 {
     public int Next() => seed + 1;

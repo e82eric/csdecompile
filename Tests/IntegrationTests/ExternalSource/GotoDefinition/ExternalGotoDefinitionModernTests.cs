@@ -62,6 +62,8 @@ public class ExternalGotoDefinitionModernTests : ExternalGotoDefinitionTestBase
     [TestCase("attributed[2]", 10, "public int this[int i] => i;", "ModernLibrary.ModernAttributed")]
     [TestCase("attributed + attributed", 11, "public static ModernAttributed operator +(ModernAttributed a, ModernAttributed b)", "ModernLibrary.ModernAttributed")]
     [TestCase("MarkedMethod()", 0, "public void MarkedMethod()", "ModernLibrary.ModernAttributed")]
+    [TestCase("ModernColor.Green", 0, "public enum ModernColor", "ModernLibrary.ModernColor")]
+    [TestCase("ModernColor.Green", 12, "Green,", "ModernLibrary.ModernColor")]
     public void ExternalLibrary(string textToFind, int offset, string expectedLine, string expectedType)
     {
         var (line, sourceResponse) = GoToDefinition(External, textToFind, offset);
@@ -116,9 +118,16 @@ public class ExternalGotoDefinitionModernTests : ExternalGotoDefinitionTestBase
         Assert.AreEqual("ModernLibrary.ModernExtensions", sourceResponse.Location.ContainingTypeFullName);
     }
 
-    // A member of another class and a classic extension method, from their usage in the decompiled
+    // A symbol of each other kind and a classic extension method, from their usage in the decompiled
     // code of a compiled assembly
     [TestCase("InnerMethod()", 0, "ModernLibraryUser.ModernNestedUser", ".InnerMethod();", "InnerMethod", "public void InnerMethod()", "ModernLibrary.ModernOuter")]
+    [TestCase("InnerMethod()", 0, "ModernLibraryUser.ModernNestedUser", "new ModernOuter.Inner()", "Inner", "public class Inner", "ModernLibrary.ModernOuter")]
+    [TestCase("InnerMethod()", 0, "ModernLibraryUser.ModernNestedUser", "Arity<string>(3)", "Arity", "public static void Arity<T>(int x)", "ModernLibrary.ModernApi")]
+    [TestCase("InnerMethod()", 0, "ModernLibraryUser.ModernNestedUser", ".InnerProp = 2", "InnerProp", "public int InnerProp { get; set; }", "ModernLibrary.ModernOuter")]
+    [TestCase("InnerMethod()", 0, "ModernLibraryUser.ModernNestedUser", "InnerEvent +=", "InnerEvent", "public event EventHandler? InnerEvent;", "ModernLibrary.ModernOuter")]
+    [TestCase("InnerMethod()", 0, "ModernLibraryUser.ModernNestedUser", ".InnerField = 1", "InnerField", "public int InnerField;", "ModernLibrary.ModernOuter")]
+    [TestCase("InnerMethod()", 0, "ModernLibraryUser.ModernNestedUser", "ModernColor.Green", "Green", "Green,", "ModernLibrary.ModernColor")]
+    [TestCase("InnerMethod()", 0, "ModernLibraryUser.ModernNestedUser", "ModernColor.Green", "ModernColor", "public enum ModernColor", "ModernLibrary.ModernColor")]
     [TestCase("text.Thrice()", 5, ModernSource.CompiledExtensionUser, "text.Old()", "Old", "public static int Old(this string s)", "ModernLibrary.ModernExtensions")]
     public void MemberFromDecompiledUsage(
         string usedMemberText,

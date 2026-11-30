@@ -50,6 +50,64 @@ public class ExternalFindUsagesModernTests
         CollectionAssert.Contains(SourceLines(response), expectedLine);
     }
 
+    // One member of each kind, asked for from source, from its declaration in decompiled code and
+    // from its use in the decompiled code of the compiled user. Each start gives the whole answer
+    // and nothing else: the use in the compiled user (none for the last overload and the
+    // constructor) and the use in source.
+    // The two Arity cases are overloads that differ in their type parameters only. An enum member
+    // is a constant, compiled code that uses it has its value and no reference to it.
+    [TestCase("InnerMethod()", 0, ".InnerMethod();", "InnerMethod", "inner.InnerMethod();", "inner.InnerMethod();")]
+    [TestCase("Arity<string>(1)", 0, "Arity<string>(3)", "Arity", "ModernApi.Arity<string>(3);", "ModernApi.Arity<string>(1);")]
+    [TestCase("Arity<string, int>(2)", 0, null, null, null, "ModernApi.Arity<string, int>(2);")]
+    [TestCase("inner.InnerProp", 6, ".InnerProp = 2", "InnerProp", "inner.InnerProp = 2;", "var innerProp = inner.InnerProp;")]
+    [TestCase("InnerEvent +=", 0, "InnerEvent +=", "InnerEvent", "inner.InnerEvent += OnInner;", "inner.InnerEvent += (s, e) => { };")]
+    [TestCase("inner.InnerField", 6, ".InnerField = 1", "InnerField", "inner.InnerField = 1;", "var innerField = inner.InnerField;")]
+    [TestCase("ModernColor.Green", 12, "ModernColor.Green", "Green", "ModernColor modernColor = ModernColor.Green;", "var color = ModernColor.Green;")]
+    [TestCase("ModernAttributed(1)", 0, null, null, null, "var attributed = new ModernAttributed(1);")]
+    public void MemberOfEachKindFromEveryStart(
+        string textToFind,
+        int offset,
+        string decompiledUsageLineContains,
+        string decompiledUsageToken,
+        string expectedCompiledLine,
+        string expectedSourceLine)
+    {
+        var expected = new List<string> { $"SourceCode LibraryThatReferencesModernLibrary.ModernExternalUser: {expectedSourceLine}" };
+        if (expectedCompiledLine != null)
+        {
+            expected.Add($"Decompiled {CompiledUser}: {expectedCompiledLine}");
+        }
+
+        var requests = ModernSource.RequestsFromEveryStart(textToFind, offset, decompiledUsageLineContains, decompiledUsageToken);
+        foreach (var started in requests)
+        {
+            var response = Send(Endpoints.DecompileFindUsages, started.Value);
+
+            CollectionAssert.AreEquivalent(expected, AllLines(response), started.Key);
+        }
+    }
+
+    // A type parameter in decompiled code stands for the type or method that declares it
+    [TestCase("Take(1)", "public void Take\\(T item\\)", "Take\\((?<token>T) item\\)", "var generic = new ModernGeneric<int>();")]
+    [TestCase("GenericParam(new List<int>", "GenericParam<T>\\(List<T> items\\)", "List<(?<token>T)> items", "ModernApi.GenericParam(new List<int>());")]
+    public void TypeParameterInDecompiledCode(string textToFind, string lineToFind, string tokenToRequest, string expectedSourceLine)
+    {
+        var response = Send(
+            Endpoints.DecompileFindUsages,
+            ModernSource.DecompiledTokenRequest(textToFind, lineToFind, tokenToRequest));
+
+        CollectionAssert.AreEquivalent(
+            new[] { $"SourceCode LibraryThatReferencesModernLibrary.ModernExternalUser: {expectedSourceLine}" },
+            AllLines(response));
+    }
+
+    private static List<string> AllLines(LocationsResponse response)
+    {
+        return response.Locations
+            .Select(l => $"{l.Type} {l.ContainingTypeFullName}: {l.SourceText.Trim()}")
+            .ToList();
+    }
+
     // A member of an extension block is compiled to a static method, which is what compiled callers
     // reference. Source callers reference the member itself. Both have to be found, from source and
     // from the declaration in the decompiled block. The compiled user has one statement per member,
