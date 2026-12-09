@@ -11,8 +11,15 @@ local entry_display = require("telescope.pickers.entry_display")
 local make_entry = require "telescope.make_entry"
 local strings = require "plenary.strings"
 local Job = require('plenary.job')
+local uri = require('csdecompile.uri')
 
 local M = {}
+
+local highlights = vim.api.nvim_create_namespace('csdecompile')
+
+-- How long a buffer of decompiled code waits for its text when it is loaded by
+-- name, in milliseconds.
+M.loadTimeout = 30000
 
 M._colors = {
   Solution = {
@@ -255,6 +262,9 @@ local on_output = function(err, data)
 			end
 		elseif mType == 'response' then
 			local commandState = M._state.Requests[json.Request_seq]
+			if commandState == nil then
+				return
+			end
 			M._state.Requests[json.Request_seq] = nil
 			local duration = os.difftime(os.time(), M._state.CommandStartTime)
 			commandState.Duration = duration
@@ -268,10 +278,19 @@ local on_output = function(err, data)
         end)
 			else
 				commandState.Status = 'Failed'
+				local onError = commandState.OnError
+				if onError then
+					vim.schedule(function()
+						onError(json.Message)
+					end)
+				end
 			end
 		end
 	end
 end
+
+-- For tests: what a line the decompiler wrote is given to.
+M._onOutput = on_output
 
 M.Start = function (solutionPath)
 	local pluginRootDir = vim.fn.fnamemodify(debug.getinfo(1).source:sub(2), ":h:h:h")
@@ -354,14 +373,17 @@ M.StartFromProcess = function (processId)
 	M._state["job"] = job
 end
 
-M._sendStdIoRequest = function(request, callback, callbackData)
+-- onError is called with the decompiler's message when the request fails.
+-- A request sent `aside` is not what the user last asked for: the answer to an
+-- earlier one that shows where it went is still shown.
+M._sendStdIoRequest = function(request, callback, callbackData, onError, aside)
   if M._state.Requests[M._state.NextSequence + 1] then
     M._state.Requests[M._state.NextSequence + 1] = nil
   end
 
 	local nextSequence = M._state.NextSequence + 1
 
-	local command = { Callback = callback, StartTime = os.time(), Data = callbackData, Name = request.Command, Status = 'Running' }
+	local command = { Callback = callback, OnError = onError, StartTime = os.time(), Data = callbackData, Name = request.Command, Status = 'Running' }
 	M._state.Requests[nextSequence] = command
 
 	M._state.NextSequence = nextSequence
@@ -372,7 +394,35 @@ M._sendStdIoRequest = function(request, callback, callbackData)
 	M._state.job.stdin:write(requestJson)
 	M._state.CommandStartTime = os.time()
 	M._state.EndTime = nil
-	M._state.CurrentSeq = nextSequence
+	if not aside then
+		M._state.CurrentSeq = nextSequence
+	end
+end
+
+-- A request of something other than the commands here, like the language
+-- client: onDone(response), or onError(message).
+M._request = function(command, arguments, onDone, onError)
+	M._sendStdIoRequest({ Command = command, Arguments = arguments }, onDone, nil, onError, true)
+end
+
+-- A request that is waited for: the response, or nil and why there is none.
+M._requestSync = function(request, timeout)
+	if M._state.StartSent == false then
+		return nil, 'the decompiler is not running (:StartDecompiler)'
+	end
+	local done, response, failure = false, nil, nil
+	M._sendStdIoRequest(request, function(answer)
+		done, response = true, answer
+	end, nil, function(message)
+		done, failure = true, message or 'the decompiler could not answer'
+	end, true)
+	vim.wait(timeout or M.loadTimeout, function()
+		return done
+	end, 10)
+	if not done then
+		return nil, 'the decompiler did not answer in time'
+	end
+	return response, failure
 end
 
 -- The column of the cursor in the form the host expects. The host resolves any position inside a
@@ -389,26 +439,21 @@ end
 M._createDecompileRequest = function(url, callback, callbackData)
 	local cursorPos = vim.api.nvim_win_get_cursor(0)
 	local line = cursorPos[1]
-	local assemblyFilePath = vim.b.AssemblyFilePath
-	local parentAssemblyFilePath = vim.b.parentAssemblyFilePath
-	local assemblyName = vim.b.AssemblyName
 	local fileName = vim.fn.expand('%:p')
 
-	local locationType = vim.b.Type
-	if locationType == nil then
-		locationType = 1
-	end
+	-- What a buffer of decompiled code holds is in its name. Any other buffer is a source file.
+	local decompiled = uri.parse(vim.api.nvim_buf_get_name(0)) or {}
+	local locationType = decompiled.kind or uri.Type.SourceCode
 	local column = M._getRequestColumn(locationType)
 
 	local request = {
 		Command = url,
 		Arguments = {
 			FileName = fileName,
-			AssemblyFilePath = vim.b.AssemblyFilePath,
-			ParentAssemblyFilePath = vim.b.ParentAssemblyFilePath,
-			AssemblyName = vim.b.AssemblyName,
+			AssemblyFilePath = decompiled.assembly,
+			ParentAssemblyFilePath = decompiled.assembly,
 			Type = locationType,
-			ContainingTypeFullName = vim.b.ContainingTypeFullName,
+			ContainingTypeFullName = decompiled.type,
 			Column = column,
 			Line = line,
 		},
@@ -614,7 +659,22 @@ M.StartDecompileAssembly = function(filePath, assemblyName)
 			AssemblyName = assemblyName
 		}
 	}
-	M._sendStdIoRequest(request, M.HandleDecompileGotoDefinitionResponse)
+	M._sendStdIoRequest(request, M.HandleDecompileAssembly, { AssemblyFilePath = filePath })
+end
+
+M.HandleDecompileAssembly = function(response, data)
+	local body = response.Body
+	if type(body) ~= 'table' or response.Request_seq ~= M._state.CurrentSeq then
+		return
+	end
+	local location = {
+		Type = uri.Type.DecompiledAssembly,
+		AssemblyFilePath = data.AssemblyFilePath,
+		ParentAssemblyFilePath = data.AssemblyFilePath,
+		Line = 1,
+		Column = 1,
+	}
+	M._showDecompiled(location, body.SourceText, 0)
 end
 
 M._openAssembliesTelescope = function(data, resultHandler, state)
@@ -1003,25 +1063,24 @@ M.HandleGetSymbolName = function(response)
   M._navigationFloatingWin(response.Body)
 end
 
+-- Decompile the current buffer again. The cursor stays where it is.
 M.StartRefreshBuffer = function()
-	local cursorPos = vim.api.nvim_win_get_cursor(0)
-	local line = cursorPos[1]
-	local column = cursorPos[2] + 1
-
-	local request = {
-		Command = "/decompiledsource",
-		Arguments = {
-			AssemblyFilePath = vim.b.AssemblyFilePath,
-			ContainingTypeFullName = vim.b.ContainingTypeFullName,
-			Line = line,
-			Column = column,
-		},
-		Seq = M._state.NextSequence,
-	}
-
-  local bufnr = vim.fn.bufnr()
-  local winid = vim.api.nvim_get_current_win()
-	M._sendStdIoRequest(request, M.HandleDecompiledSource, { Entry = nil, BufferNumber = bufnr, WindowId = winid, })
+  if M._checkNotRunning() then
+    return
+  end
+  local bufnr = vim.api.nvim_get_current_buf()
+  local name = vim.api.nvim_buf_get_name(bufnr)
+  local request = M._decompiledTextRequest(name)
+  if request == nil then
+    print 'Not a buffer of decompiled code'
+    return
+  end
+	M._sendStdIoRequest(request, function(response)
+    local body = response.Body
+    if type(body) == 'table' and type(body.SourceText) == 'string' and vim.api.nvim_buf_is_valid(bufnr) then
+      M._setDecompiledLines(bufnr, body.SourceText)
+    end
+  end)
 end
 
 M.StartDecompileFrame = function(stackPointer, callbackData)
@@ -1137,6 +1196,13 @@ M._openSourceFileOrDecompile = function(value)
 		vim.api.nvim_win_set_buf(0, bufnr)
 		vim.api.nvim_win_set_cursor(0, { value.Line, value.Column })
 	else
+		-- Already decompiled: it is shown as it is. :RefreshDecompiledBuffer decompiles it again.
+		local name = uri.from_location(value)
+		local bufnr = name and vim.fn.bufadd(name)
+		if bufnr and vim.api.nvim_buf_is_loaded(bufnr) and not vim.b[bufnr].csdecompile_failed then
+			M._showDecompiled(value, nil, 0)
+			return
+		end
 		M.StartGetDecompiledSource(
       value.ParentAssemblyFilePath,
 			value.AssemblyFilePath,
@@ -1147,6 +1213,8 @@ M._openSourceFileOrDecompile = function(value)
 	end
 end
 
+-- The text of a place came: it goes to the buffer it was asked for (a preview),
+-- or, with none, to the buffer of the type, which is shown.
 M.HandleDecompiledSource = function(response, data)
   local body = response.Body
   if body ~= vim.NIL then
@@ -1155,25 +1223,13 @@ M.HandleDecompiledSource = function(response, data)
     local winid = data.WindowId
 
     if response.Request_seq == M._state.CurrentSeq then
-      M._setBufferTextFromDecompiledSource(location, body.SourceText, bufnr, winid)
+      if bufnr == 0 then
+        M._showDecompiled(location, body.SourceText, winid)
+      else
+        M._fillPreview(location, body.SourceText, bufnr, winid)
+      end
     end
   end
-end
-
-M.HandleDecompileGotoDefinitionResponse = function(response)
-	local body = response.Body
-  local location = body.Location
-
-  if location.Type == 1 then
-    local location = body.Location
-    local fileName = location.FileName
-		M._openSourceFile(location)
-	else
-    local fileName = location.FileName
-		if response.Request_seq == M._state.CurrentSeq then
-			M._setBufferTextFromDecompiledSource(location, body.SourceText, 0, 0)
-		end
-	end
 end
 
 M._setCursorFromLocation = function(winid, location)
@@ -1194,32 +1250,144 @@ M._openSourceFile = function(location)
 		M._setCursorFromLocation(0, location)
 end
 
-M._setBufferTextFromDecompiledSource = function(location, sourceText, bufnr, winid)
-	local lines = {}
-	local decompileFileName = ''
-	local fileName = location.FileName
-	local column = location.Column - 1
+-- Buffers of decompiled code ---------------------------------------------------
+--
+-- A buffer of decompiled code is named for what it holds (see uri.lua) and is
+-- filled when it is loaded, whoever loads it: the text is asked for by the name.
+-- The commands here already have the text when they show a buffer, and hand it
+-- over so that it is not asked for twice.
 
-		if bufnr == 0 then
-			if location.Type == 0 then
-				decompileFileName = location.ContainingTypeFullName .. '.cs'
-			elseif location.Type == 2 then
-				decompileFileName = location.AssemblyName .. '.cs'
-			end
-			bufnr = vim.uri_to_bufnr("c:\\TEMP\\DECOMPILED_" .. decompileFileName)
+-- The text for a buffer that is about to be loaded, by the buffer's name.
+M._textToLoad = {}
+
+M._lines = function(sourceText)
+	local lines = vim.split(sourceText, "\n")
+	for i, line in ipairs(lines) do
+		if line:sub(-1) == "\r" then
+			lines[i] = line:sub(1, -2)
 		end
-		vim.list_extend(lines, vim.split(sourceText, "\r\n"))
-		vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
-		vim.api.nvim_win_set_buf(winid, bufnr)
-		M._setCursorFromLocation(winid, location)
-		vim.api.nvim_buf_set_option(bufnr, "syntax", "cs")
-		vim.api.nvim_buf_set_option(bufnr, "buftype", "nofile")
-		vim.api.nvim_buf_set_option(bufnr, "buflisted", true)
-		vim.api.nvim_buf_add_highlight(bufnr, -1, "TelescopePreviewLine", location.Line -1, 0, -1)
-		vim.b.Type = location.Type
-		vim.b.AssemblyFilePath = location.AssemblyFilePath
-		vim.b.ParentAssemblyFilePath = location.ParentAssemblyFilePath
-		vim.b.ContainingTypeFullName = location.ContainingTypeFullName
+	end
+	return lines
+end
+
+-- The request for the text a name of decompiled code stands for.
+M._decompiledTextRequest = function(name)
+	local decompiled = uri.parse(name)
+	if decompiled == nil then
+		return nil
+	end
+	if decompiled.kind == uri.Type.DecompiledAssembly then
+		return {
+			Command = "/decompileassembly",
+			Arguments = { AssemblyFilePath = decompiled.assembly },
+		}
+	end
+	return {
+		Command = "/decompiledsource",
+		Arguments = {
+			ParentAssemblyFilePath = decompiled.assembly,
+			AssemblyFilePath = decompiled.assembly,
+			ContainingTypeFullName = decompiled.type,
+			Line = 1,
+			Column = 1,
+		},
+	}
+end
+
+-- Replace what a buffer of decompiled code holds. It is not something to undo.
+M._setDecompiledLines = function(bufnr, sourceText)
+	local undolevels = vim.bo[bufnr].undolevels
+	vim.bo[bufnr].undolevels = -1
+	vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, M._lines(sourceText))
+	vim.bo[bufnr].undolevels = undolevels
+	vim.bo[bufnr].modified = false
+end
+
+-- Fill a buffer of decompiled code that is being loaded: with the text handed
+-- over for it, or else with what the decompiler answers, which is waited for.
+M._loadDecompiledBuffer = function(bufnr, name)
+	-- It is not a file. This is set before the filetype is: a language server
+	-- that is enabled for C# files does not attach to a buffer that is no file.
+	vim.bo[bufnr].buftype = "nofile"
+	vim.bo[bufnr].swapfile = false
+
+	local sourceText = M._textToLoad[name]
+	M._textToLoad[name] = nil
+	local failure = nil
+	if sourceText == nil then
+		local request = M._decompiledTextRequest(name)
+		if request == nil then
+			failure = 'not the name of decompiled code'
+		else
+			local response
+			response, failure = M._requestSync(request)
+			if response and type(response.Body) == 'table' and type(response.Body.SourceText) == 'string' then
+				sourceText = response.Body.SourceText
+			elseif failure == nil then
+				failure = 'the decompiler answered without the text'
+			end
+		end
+	end
+
+	if sourceText == nil then
+		sourceText = '// Not decompiled: ' .. tostring(failure):gsub('%s+', ' ')
+	end
+	-- A buffer that could not be filled is asked for again the next time it is shown
+	vim.b[bufnr].csdecompile_failed = failure ~= nil or nil
+	M._setDecompiledLines(bufnr, sourceText)
+	vim.bo[bufnr].filetype = "cs"
+	require('csdecompile.lsp').attach(bufnr)
+end
+
+-- The buffer of a place in decompiled code, loaded. With the text it is filled
+-- with that; without, it keeps what it has, or asks for it when it has nothing.
+M._decompiledBuffer = function(location, sourceText)
+	local name = uri.from_location(location)
+	if name == nil then
+		return nil
+	end
+	local bufnr = vim.fn.bufadd(name)
+	if vim.api.nvim_buf_is_loaded(bufnr) then
+		if sourceText ~= nil then
+			M._setDecompiledLines(bufnr, sourceText)
+			vim.b[bufnr].csdecompile_failed = nil
+		end
+	else
+		M._textToLoad[name] = sourceText
+		vim.fn.bufload(bufnr)
+		M._textToLoad[name] = nil
+	end
+	vim.bo[bufnr].buflisted = true
+	return bufnr
+end
+
+M._markLocation = function(bufnr, winid, location)
+	pcall(M._setCursorFromLocation, winid, location)
+	vim.api.nvim_buf_clear_namespace(bufnr, highlights, 0, -1)
+	pcall(vim.api.nvim_buf_set_extmark, bufnr, highlights, location.Line - 1, 0, { line_hl_group = "TelescopePreviewLine" })
+end
+
+-- Show a place in decompiled code in a window.
+M._showDecompiled = function(location, sourceText, winid)
+	local bufnr = M._decompiledBuffer(location, sourceText)
+	if bufnr == nil then
+		print 'Decompiled location does not say what it is in'
+		return
+	end
+	vim.api.nvim_win_set_buf(winid, bufnr)
+	M._markLocation(bufnr, winid, location)
+end
+
+-- Show a place in decompiled code in a buffer that is not its own: a preview.
+M._fillPreview = function(location, sourceText, bufnr, winid)
+	if not vim.api.nvim_buf_is_valid(bufnr) then
+		return
+	end
+	vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, M._lines(sourceText))
+	vim.bo[bufnr].syntax = "cs"
+	if vim.api.nvim_win_is_valid(winid) and vim.api.nvim_win_get_buf(winid) == bufnr then
+		M._markLocation(bufnr, winid, location)
+	end
 end
 
 M._blankIfNil = function(val)
@@ -1812,6 +1980,17 @@ M.Setup = function(config)
   end
 
   M._state.LogFilePath = string.format("%s\\%s.log", vim.api.nvim_call_function("stdpath", { "cache" }), M.log.plugin)
+
+  -- Decompiled code in Telescope's own pickers: previewed, and listed by its type
+  require("csdecompile.telescope").install()
+
+  vim.api.nvim_create_autocmd("BufReadCmd", {
+    group = vim.api.nvim_create_augroup("csdecompile", { clear = true }),
+    pattern = uri.pattern,
+    callback = function(args)
+      M._loadDecompiledBuffer(args.buf, vim.api.nvim_buf_get_name(args.buf))
+    end,
+  })
 
   vim.api.nvim_create_user_command(
       'AddExternalAssemblyDirectory',
