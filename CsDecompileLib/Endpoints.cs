@@ -28,5 +28,9 @@ namespace CsDecompileLib
         public const string FindMethodByName = "/findmethodbyname";
         public const string FindMethodByStackFrame = "/findmethodbystackframe";
         public const string SearchMembers = "/searchmembers";
+        public const string PrepareCallHierarchy = "/preparecallhierarchy";
+        public const string IncomingCalls = "/incomingcalls";
+        public const string OutgoingCalls = "/outgoingcalls";
+        public const string BaseMembers = "/basemembers";
     }
 }

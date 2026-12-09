@@ -7,6 +7,7 @@ using ICSharpCode.Decompiler.TypeSystem;
 using StdIoHost.ProjectSystemExtraction;
 using StdIoHost.SimpleProjectSystem;
 using CsDecompileLib;
+using CsDecompileLib.CallHierarchy;
 using CsDecompileLib.DebugClientAssemblySource;
 using CsDecompileLib.ExternalAssemblies;
 using CsDecompileLib.FindImplementations;
@@ -353,6 +354,71 @@ internal static class HandlerFactory
         return result;
     }
 
+    public static CallHierarchyFinder CreateCallHierarchyFinder()
+    {
+        var assemblyResolverFactory = new AssemblyResolverFactory(_peFileCache);
+        var decompilerFactory = new DecompilerFactory(_decompilerTypeSystemFactory);
+        var ilSpySymbolFinder = new IlSpySymbolFinder(_decompilerTypeSystemFactory);
+        var symbolMapper = new SymbolMapper(ilSpySymbolFinder, _decompileWorkspace);
+        var analyzerScope = new AnalyzerScope(assemblyResolverFactory, _decompileWorkspace);
+        var inMemberBodyFinder = new MemberUsedInTypeFinder();
+        var result = new CallHierarchyFinder(
+            decompilerFactory,
+            symbolMapper,
+            _workspace,
+            new IlSpyUsagesFinderBase<IMember>(
+                decompilerFactory,
+                new MethodUsedByMetadataScanner(analyzerScope),
+                inMemberBodyFinder),
+            new IlSpyUsagesFinderBase<IMember>(
+                decompilerFactory,
+                new PropertyUsedByMetadataScanner(analyzerScope),
+                inMemberBodyFinder),
+            new IlSpyUsagesFinderBase<IMember>(
+                decompilerFactory,
+                new EventUsedByMetadataScanner(analyzerScope),
+                inMemberBodyFinder),
+            new IlSpyUsagesFinderBase<IMember>(
+                decompilerFactory,
+                new FieldUsedByMetadataScanner(analyzerScope),
+                inMemberBodyFinder));
+        return result;
+    }
+
+    // The member at a place, what calls it, what it calls, or what it implements or overrides
+    public static NavigationHandlerBase<DecompiledLocationRequest, CallHierarchyResponse> CreateCallHierarchyHandler(
+        CallHierarchyFinder finder,
+        CallHierarchyOperation operation)
+    {
+        var decompilerFactory = new DecompilerFactory(_decompilerTypeSystemFactory);
+        var ilSpySymbolFinder = new IlSpySymbolFinder(_decompilerTypeSystemFactory);
+        var commandFactory = new CallHierarchyCommandFactory(finder, operation);
+        var roslynLocationToCommandFactory = new RoslynLocationCommandFactory<INavigationCommand<CallHierarchyResponse>>(
+            _workspace,
+            new SymbolMapper(ilSpySymbolFinder, _decompileWorkspace),
+            commandFactory);
+        var classLevelCommandFactory = new IlSpyCommandFactory<INavigationCommand<CallHierarchyResponse>>(
+            new ClassLevelVariableCommandProvider<INavigationCommand<CallHierarchyResponse>>(
+                ilSpySymbolFinder,
+                commandFactory,
+                decompilerFactory),
+            commandFactory,
+            ilSpySymbolFinder);
+        var assemblyLevelCommandFactory = new IlSpyCommandFactory<INavigationCommand<CallHierarchyResponse>>(
+            new AssemblyLevelVariableCommandProvider<INavigationCommand<CallHierarchyResponse>>(
+                decompilerFactory,
+                new MemberNodeInTypeAstFinder(),
+                ilSpySymbolFinder,
+                commandFactory),
+            commandFactory,
+            ilSpySymbolFinder);
+        var result = new NavigationHandlerBase<DecompiledLocationRequest, CallHierarchyResponse>(
+            roslynLocationToCommandFactory,
+            classLevelCommandFactory,
+            assemblyLevelCommandFactory);
+        return result;
+    }
+
     public static GetTypesHandler CreateGetTypesHandlers()
     {
         var allTypesRepository = GetAllTypesRepository2();
@@ -422,6 +488,7 @@ internal static class HandlerFactory
         var getSymbolInfoHandler = CreateGetSymbolInfoHandler();
         var decompileAssemblyHandler = CreateDecompileAssemblyHandler();
         var nugetSearcher = new NugetSearcher();
+        var callHierarchyFinder = CreateCallHierarchyFinder();
 
         var findMethodByNameHandler = new FindMethodByNameHandler(
             new AllTypesRepositoryByName(
@@ -467,6 +534,10 @@ internal static class HandlerFactory
                 new IlSpySymbolFinder(_decompilerTypeSystemFactory),
                 new DecompilerFactory(_decompilerTypeSystemFactory),
                 _workspace ) },
+            { Endpoints.PrepareCallHierarchy, CreateCallHierarchyHandler(callHierarchyFinder, CallHierarchyOperation.Prepare) },
+            { Endpoints.IncomingCalls, CreateCallHierarchyHandler(callHierarchyFinder, CallHierarchyOperation.IncomingCalls) },
+            { Endpoints.OutgoingCalls, CreateCallHierarchyHandler(callHierarchyFinder, CallHierarchyOperation.OutgoingCalls) },
+            { Endpoints.BaseMembers, CreateCallHierarchyHandler(callHierarchyFinder, CallHierarchyOperation.BaseMembers) },
         };
 
         var router = new Router(handlers);
